@@ -781,7 +781,7 @@ fn render_image(
             .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
         texture
     };
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     let max_width = ui.available_width().min(900.0);
     let scale = (max_width / size.x).min(1.0);
     ui.add(

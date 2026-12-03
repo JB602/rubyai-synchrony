@@ -6,17 +6,17 @@ description = "A local-first Markdown knowledge vault for RubyAI Synchrony"
 license = "MIT"
 
 [dependencies]
-blake3 = "1.8.7"
-eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+blake3 = "1.8.9"
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 libc = "0.2.191"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.150"
+serde_json = "1.0.154"
 tempfile = "3.27.0"
-walkdir = "2.5.0"
+walkdir = "2.5.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = { version = "0.3.7", features = ["blocking"] }
+ksni = { version = "0.3.8", features = ["blocking"] }
 
 [profile.release]
 strip = true

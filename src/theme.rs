@@ -121,7 +121,6 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode) {
     v.window_fill = p.panel;
     v.extreme_bg_color = p.bg;
     v.faint_bg_color = p.panel_alt;
-    v.code_bg_color = p.panel_alt;
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warning;
     v.error_fg_color = p.accent;

@@ -1,7 +1,7 @@
 # Development and verification
 
 Run commands from the project directory. The manifest uses Rust 2024,
-`eframe` 0.37 with Glow, Wayland and X11, `image` with PNG/JPEG only,
+`eframe` 0.38 with Glow, Wayland and X11, `image` with PNG/JPEG only,
 `serde`/`serde_json`, `walkdir`, and `libc` for local dates on Unix.
 Use the dependency versions recorded in `Cargo.lock` when building.
 
