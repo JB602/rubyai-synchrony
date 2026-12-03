@@ -1,29 +1,40 @@
 # RubyAI Synchrony
 
-<img src="assets/ruby.png" width="96" alt="RubyAI Synchrony gemstone app icon">
+**Local Markdown for people and AI agents.**
 
-RubyAI Synchrony is a local-first Markdown workspace written in Rust. It uses native `egui` rendering and keeps notes in folders you choose.
+Write in a native desktop app. Give agents focused context through a JSON CLI. Review their proposals before applying them.
 
-## Run
+[Website](https://theabsoluteinterface.github.io/rubyai-synchrony/) · [Agent guide](docs/AGENTS_API.md) · [Donate](https://github.com/sponsors/TheAbsoluteInterface)
 
-```bash
+![RubyAI Synchrony reading a Markdown note](site/media/workspace.webp)
+
+## Start
+
+Install a Rust toolchain with edition 2024 support, then:
+
+```sh
+git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
+cd rubyai-synchrony
 cargo run --release
 ```
 
-Open a vault with the title bar picker. Linux builds can stay in the system tray when the window closes.
+Choose a vault from the title bar. Notes remain Markdown files in your folder.
 
-## Features
+## Work with agents
 
-- Markdown editing, reading view, split preview, tabs, and autosave
-- Files, folders, links, backlinks, tags, properties, and search
-- Local graphs, presentations, templates, daily notes, and bookmarks
-- Light and dark themes with the original pixel gemstone mark
-- Agent proposals with desktop review before note changes are applied
+```sh
+./target/release/ruby-vault agent --vault "/path/to/vault" list
+./target/release/ruby-vault agent --vault "/path/to/vault" context "Notes/Plan.md"
+```
 
-## Agent API
-See [docs/AGENTS_API.md](docs/AGENTS_API.md) for the CLI schema and proposal flow.
+Agents can submit drafts to the local inbox. Open **Review proposals** in the app to compare, apply, or reject them. A changed note or unsaved buffer blocks Apply. No AI provider is required.
 
-## Links
-- [Project site](https://theabsoluteinterface.github.io/rubyai-synchrony/)
-- [License](LICENSE)
-- [Design and assets](assets/README.md)
+![Proposal inbox showing a comparison and review controls](site/media/review.webp)
+
+See the [agent guide](docs/AGENTS_API.md) for revisions, draft submission, and privacy details.
+
+## Explore
+
+Editing · split preview · search · links and backlinks · graph · tags · daily notes · templates · presentations
+
+[Known gaps](docs/KNOWN_GAPS.md) · [Development](docs/DEVELOPMENT.md) · [License: MIT](LICENSE)
