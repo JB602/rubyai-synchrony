@@ -1,0 +1,828 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::markdown::{self, Document};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Note {
+    pub path: String,
+    pub title: String,
+    pub content: String,
+    pub modified: u64,
+    pub size: usize,
+    pub tags: Vec<String>,
+    pub headings: Vec<(u8, String)>,
+    pub links: Vec<String>,
+    pub embeds: Vec<String>,
+    pub properties: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct SearchHit {
+    pub path: String,
+    pub line: usize,
+    pub snippet: String,
+    pub score: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GraphNode {
+    pub path: String,
+    pub title: String,
+    pub degree: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GraphData {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Vault {
+    pub root: PathBuf,
+    pub notes: BTreeMap<String, Note>,
+    pub folders: Vec<String>,
+    pub last_scan: u64,
+}
+
+impl Note {
+    pub fn from_source(_root: &Path, rel: String, content: String, modified: u64) -> Self {
+        let doc = Document::parse(&content);
+        let title = first_heading_or_stem(&content, &rel);
+        let mut headings = doc.headings.clone();
+        headings.sort_by_key(|(level, _)| *level);
+        headings.dedup();
+        Self {
+            path: rel,
+            title,
+            size: content.len(),
+            modified,
+            tags: doc.tags,
+            headings,
+            links: doc.links,
+            embeds: doc.embeds,
+            properties: markdown::parse_properties(&content),
+            content,
+        }
+    }
+}
+
+impl Vault {
+    pub fn open(root: PathBuf) -> std::io::Result<Self> {
+        fs::create_dir_all(&root)?;
+        Self::open_existing(root)
+    }
+
+    pub fn open_existing(root: PathBuf) -> std::io::Result<Self> {
+        if !root.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                "Vault folder not found",
+            ));
+        }
+        let mut vault = Self {
+            root,
+            notes: BTreeMap::new(),
+            folders: Vec::new(),
+            last_scan: 0,
+        };
+        vault.refresh()?;
+        Ok(vault)
+    }
+
+    pub fn refresh(&mut self) -> std::io::Result<()> {
+        let mut notes = BTreeMap::new();
+        let mut folders = BTreeSet::new();
+        for entry in WalkDir::new(&self.root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| !is_hidden_workspace_entry(e.path(), &self.root))
+        {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if entry.file_type().is_dir() {
+                if path != self.root {
+                    if let Ok(rel) = path.strip_prefix(&self.root) {
+                        folders.insert(normalize_rel(rel));
+                    }
+                }
+                continue;
+            }
+            if !entry.file_type().is_file() || !is_markdown(path) {
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(&self.root) else {
+                continue;
+            };
+            let rel = normalize_rel(rel);
+            let Ok(content) = fs::read_to_string(path) else {
+                continue;
+            };
+            let modified = fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            notes.insert(
+                rel.clone(),
+                Note::from_source(&self.root, rel, content, modified),
+            );
+        }
+        self.notes = notes;
+        self.folders = folders.into_iter().collect();
+        self.last_scan = unix_now();
+        Ok(())
+    }
+
+    pub fn note(&self, path: &str) -> Option<&Note> {
+        self.notes.get(&normalize_key(path))
+    }
+
+    pub fn save_note(&mut self, rel: &str, content: &str) -> std::io::Result<()> {
+        let rel = normalize_key(rel);
+        let path = self.abs(&rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        atomic_write(&path, content.as_bytes())?;
+        let modified = unix_now();
+        let note = Note::from_source(&self.root, rel.clone(), content.to_owned(), modified);
+        self.notes.insert(rel, note);
+        self.last_scan = modified;
+        Ok(())
+    }
+
+    pub fn create_note(&mut self, requested: &str, content: &str) -> std::io::Result<String> {
+        let rel = self.unique_note_path(requested);
+        self.save_note(&rel, content)?;
+        self.refresh()?;
+        Ok(rel)
+    }
+
+    pub fn create_folder(&mut self, requested: &str) -> std::io::Result<String> {
+        let rel = normalize_key(requested);
+        let mut path = self.abs(&rel);
+        let mut index = 2;
+        while path.exists() {
+            path = self.abs(&format!("{rel} {index}"));
+            index += 1;
+        }
+        fs::create_dir_all(&path)?;
+        let result = path
+            .strip_prefix(&self.root)
+            .map(normalize_rel)
+            .unwrap_or(rel);
+        self.refresh()?;
+        Ok(result)
+    }
+
+    pub fn rename_note(&mut self, old: &str, requested: &str) -> std::io::Result<String> {
+        let old = normalize_key(old);
+        let old_path = self.abs(&old);
+        let mut new_rel = normalize_key(requested);
+        if !new_rel.ends_with(".md") {
+            new_rel.push_str(".md");
+        }
+        let new_path = self.abs(&new_rel);
+        if new_path.exists() && old_path != new_path {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "A note already exists at that path",
+            ));
+        }
+        if let Some(parent) = new_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(&old_path, &new_path)?;
+        self.rewrite_wiki_links(&old, &new_rel)?;
+        self.refresh()?;
+        Ok(new_rel)
+    }
+
+    pub fn rename_folder(&mut self, old: &str, requested: &str) -> std::io::Result<String> {
+        let old = normalize_key(old);
+        let requested = normalize_key(requested);
+        let old_path = self.abs(&old);
+        let new_path = self.abs(&requested);
+        if new_path.exists() && old_path != new_path {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "A folder already exists at that path",
+            ));
+        }
+        fs::rename(&old_path, &new_path)?;
+        self.refresh()?;
+        Ok(requested)
+    }
+
+    pub fn delete_note(&mut self, rel: &str) -> std::io::Result<()> {
+        let rel = normalize_key(rel);
+        let source = self.abs(&rel);
+        let trash = self.root.join(".ruby").join("trash");
+        fs::create_dir_all(&trash)?;
+        let stamp = unix_now();
+        let file_name = Path::new(&rel)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("note.md");
+        let target = trash.join(format!("{stamp}-{file_name}"));
+        fs::rename(source, target)?;
+        self.notes.remove(&rel);
+        Ok(())
+    }
+
+    pub fn delete_folder(&mut self, rel: &str) -> std::io::Result<()> {
+        let rel = normalize_key(rel);
+        let source = self.abs(&rel);
+        let trash = self.root.join(".ruby").join("trash");
+        fs::create_dir_all(&trash)?;
+        let stamp = unix_now();
+        let name = Path::new(&rel)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("folder");
+        fs::rename(source, trash.join(format!("{stamp}-{name}")))?;
+        self.refresh()?;
+        Ok(())
+    }
+
+    pub fn resolve(&self, source: &str, target: &str) -> Option<String> {
+        let target = decode_uri(target)
+            .split('#')
+            .next()
+            .unwrap_or(target)
+            .trim()
+            .to_owned();
+        if target.is_empty() {
+            return Some(normalize_key(source));
+        }
+        let normalized = normalize_key(&target);
+        if self.notes.contains_key(&normalized) {
+            return Some(normalized);
+        }
+        let with_md = if normalized.ends_with(".md") {
+            normalized.clone()
+        } else {
+            format!("{normalized}.md")
+        };
+        if self.notes.contains_key(&with_md) {
+            return Some(with_md);
+        }
+        let source_parent = Path::new(source).parent();
+        if let Some(parent) = source_parent {
+            let local = normalize_rel(&parent.join(&normalized));
+            let local_md = if local.ends_with(".md") {
+                local.clone()
+            } else {
+                format!("{local}.md")
+            };
+            if self.notes.contains_key(&local) {
+                return Some(local);
+            }
+            if self.notes.contains_key(&local_md) {
+                return Some(local_md);
+            }
+        }
+        let target_lower = target.to_lowercase();
+        let basename_matches: Vec<String> = self
+            .notes
+            .iter()
+            .filter(|(path, note)| {
+                note.title.eq_ignore_ascii_case(&target_lower)
+                    || Path::new(path)
+                        .file_stem()
+                        .and_then(|v| v.to_str())
+                        .is_some_and(|stem| stem.eq_ignore_ascii_case(&target_lower))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+        if basename_matches.len() == 1 {
+            Some(basename_matches[0].clone())
+        } else {
+            basename_matches.first().cloned()
+        }
+    }
+
+    pub fn backlinks(&self, path: &str) -> Vec<&Note> {
+        let key = normalize_key(path);
+        let Some(target) = self.note(&key) else {
+            return Vec::new();
+        };
+        let target_stem = file_stem(&key);
+        let mut links: Vec<&Note> = self
+            .notes
+            .values()
+            .filter(|source| source.path != key)
+            .filter(|source| {
+                source.links.iter().any(|link| {
+                    let base = link.split('#').next().unwrap_or(link);
+                    self.resolve(&source.path, base)
+                        .is_some_and(|resolved| resolved == key)
+                        || base.eq_ignore_ascii_case(&target.title)
+                        || base.eq_ignore_ascii_case(target_stem)
+                })
+            })
+            .collect();
+        links.sort_by(|a, b| a.title.cmp(&b.title));
+        links
+    }
+
+    pub fn outgoing(&self, path: &str) -> Vec<&Note> {
+        let Some(note) = self.note(path) else {
+            return Vec::new();
+        };
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::new();
+        for link in &note.links {
+            if let Some(resolved) = self.resolve(path, link) {
+                if resolved != normalize_key(path) && seen.insert(resolved.clone()) {
+                    if let Some(target) = self.notes.get(&resolved) {
+                        result.push(target);
+                    }
+                }
+            }
+        }
+        result.sort_by(|a, b| a.title.cmp(&b.title));
+        result
+    }
+
+    pub fn unlinked_mentions(&self, path: &str) -> Vec<(&Note, String)> {
+        let Some(note) = self.note(path) else {
+            return Vec::new();
+        };
+        let needle = note.title.to_lowercase();
+        if needle.len() < 3 {
+            return Vec::new();
+        }
+        let linked: BTreeSet<String> = self
+            .backlinks(path)
+            .into_iter()
+            .map(|n| n.path.clone())
+            .collect();
+        self.notes
+            .values()
+            .filter(|n| n.path != normalize_key(path) && !linked.contains(&n.path))
+            .filter_map(|n| {
+                for line in n.content.lines() {
+                    if line.to_lowercase().contains(&needle)
+                        && !line.contains(&format!("[[{}", note.title))
+                    {
+                        return Some((n, line.trim().chars().take(150).collect()));
+                    }
+                }
+                None
+            })
+            .collect()
+    }
+
+    pub fn search(&self, query: &str, include_content: bool) -> Vec<SearchHit> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let lower = query.to_lowercase();
+        let terms: Vec<&str> = lower.split_whitespace().collect();
+        let mut hits = Vec::new();
+        for note in self.notes.values() {
+            let path_lower = note.path.to_lowercase();
+            let title_lower = note.title.to_lowercase();
+            let mut title_score = 0;
+            if title_lower.contains(&lower) {
+                title_score += 100;
+            }
+            if path_lower.contains(&lower) {
+                title_score += 40;
+            }
+            if title_score > 0 {
+                hits.push(SearchHit {
+                    path: note.path.clone(),
+                    line: 0,
+                    snippet: note.title.clone(),
+                    score: title_score,
+                });
+            }
+            if !include_content {
+                continue;
+            }
+            for (index, line) in note.content.lines().enumerate() {
+                let line_lower = line.to_lowercase();
+                let score: i32 = terms
+                    .iter()
+                    .map(|term| if line_lower.contains(term) { 8 } else { 0 })
+                    .sum();
+                if score > 0 {
+                    let trimmed = line.trim();
+                    let snippet = if trimmed.len() > 150 {
+                        format!("{}…", &trimmed[..safe_char_boundary(trimmed, 150)])
+                    } else {
+                        trimmed.to_owned()
+                    };
+                    hits.push(SearchHit {
+                        path: note.path.clone(),
+                        line: index + 1,
+                        snippet,
+                        score,
+                    });
+                }
+            }
+        }
+        hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
+        hits.truncate(250);
+        hits
+    }
+
+    pub fn tags(&self) -> BTreeMap<String, Vec<String>> {
+        let mut tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for note in self.notes.values() {
+            for tag in &note.tags {
+                tags.entry(tag.clone()).or_default().push(note.path.clone());
+            }
+        }
+        tags
+    }
+
+    pub fn graph(&self, center: Option<&str>, depth: usize) -> GraphData {
+        let mut selected: BTreeSet<String> = BTreeSet::new();
+        if let Some(center) = center {
+            let center = normalize_key(center);
+            if self.notes.contains_key(&center) {
+                selected.insert(center.clone());
+                let mut frontier = vec![center];
+                for _ in 0..depth {
+                    let mut next = Vec::new();
+                    for path in frontier.drain(..) {
+                        for note in self
+                            .outgoing(&path)
+                            .into_iter()
+                            .chain(self.backlinks(&path))
+                        {
+                            if selected.insert(note.path.clone()) {
+                                next.push(note.path.clone());
+                            }
+                        }
+                    }
+                    frontier = next;
+                    if frontier.is_empty() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            selected.extend(self.notes.keys().cloned());
+        }
+        let nodes: Vec<GraphNode> = selected
+            .iter()
+            .filter_map(|path| self.notes.get(path))
+            .map(|note| GraphNode {
+                path: note.path.clone(),
+                title: note.title.clone(),
+                degree: note.links.len(),
+            })
+            .collect();
+        let index: BTreeMap<&str, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.path.as_str(), i))
+            .collect();
+        let mut edges = Vec::new();
+        for (source_i, node) in nodes.iter().enumerate() {
+            let Some(note) = self.notes.get(&node.path) else {
+                continue;
+            };
+            for link in &note.links {
+                if let Some(target) = self.resolve(&note.path, link) {
+                    if let Some(&target_i) = index.get(target.as_str()) {
+                        if source_i != target_i {
+                            edges.push((source_i, target_i));
+                        }
+                    }
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+        GraphData { nodes, edges }
+    }
+
+    pub fn daily_path(&self) -> String {
+        format!("Daily/{}.md", today())
+    }
+
+    pub fn ensure_daily_note(&mut self, template: Option<&str>) -> std::io::Result<String> {
+        let path = self.daily_path();
+        if !self.notes.contains_key(&path) {
+            let date = today();
+            let content = template
+                .map(|t| t.replace("{{date}}", &date).replace("{{title}}", &date))
+                .unwrap_or_else(|| format!("# {date}\n\n"));
+            self.create_note(&path, &content)?;
+        }
+        Ok(path)
+    }
+
+    pub fn random_note(&self) -> Option<&Note> {
+        if self.notes.is_empty() {
+            return None;
+        }
+        let seed = unix_now() as usize;
+        self.notes.values().nth(seed % self.notes.len())
+    }
+
+    pub fn abs(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+
+    pub fn unique_note_path(&self, requested: &str) -> String {
+        let mut rel = normalize_key(requested);
+        if rel.is_empty() {
+            rel = "Untitled.md".to_owned();
+        }
+        if !rel.ends_with(".md") {
+            rel.push_str(".md");
+        }
+        if !self.abs(&rel).exists() {
+            return rel;
+        }
+        let stem = Path::new(&rel)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Untitled");
+        let parent = Path::new(&rel)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty());
+        for index in 2.. {
+            let name = format!("{stem} {index}.md");
+            let candidate = parent
+                .map(|p| normalize_rel(&p.join(&name)))
+                .unwrap_or(name);
+            if !self.abs(&candidate).exists() {
+                return candidate;
+            }
+        }
+        unreachable!()
+    }
+
+    pub fn create_starter_vault(root: &Path) -> std::io::Result<Vault> {
+        fs::create_dir_all(root.join("Notes"))?;
+        fs::create_dir_all(root.join("Daily"))?;
+        fs::create_dir_all(root.join("Templates"))?;
+        let welcome = r#"---
+title: Welcome to RubyAI Synchrony
+created: today
+tags:
+  - ruby
+  - getting-started
+---
+
+# Welcome to RubyAI Synchrony
+
+A local workspace for you and your agents.
+
+## Today
+
+- [[Projects/Ruby|Project brief]]
+- [[Ideas/Graph view|Connected notes]]
+- [[Daily/Today|Daily note]]
+
+> [!tip] Shared workflow
+> Agents propose. You review.
+"#;
+        let ruby = r#"# RubyAI Synchrony
+
+Portable Markdown, connected notes, and a review inbox.
+
+Return to [[Welcome]] to keep exploring. #project #rust
+"#;
+        let graph = r#"# Graph view
+
+Every note is a node. Every wiki link is an edge. Use the graph panel to explore local neighborhoods around the note you are editing.
+
+Related: [[Ruby]] #idea #graph
+"#;
+        let template = r#"# {{date}}
+
+## Focus
+
+- [ ]
+
+## Notes
+
+"#;
+        for (rel, content) in [
+            ("Welcome.md", welcome),
+            ("Projects/Ruby.md", ruby),
+            ("Ideas/Graph view.md", graph),
+            ("Templates/Daily note.md", template),
+        ] {
+            let path = root.join(rel);
+            if !path.exists() {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                atomic_write(&path, content.as_bytes())?;
+            }
+        }
+        Vault::open(root.to_owned())
+    }
+
+    fn rewrite_wiki_links(&mut self, old_path: &str, new_path: &str) -> std::io::Result<()> {
+        let old_path = old_path.trim_end_matches(".md");
+        let new_path = new_path.trim_end_matches(".md");
+        let old_title = file_stem(old_path);
+        let new_title = file_stem(new_path);
+        if old_path == new_path || old_path.is_empty() || new_path.is_empty() {
+            return Ok(());
+        }
+        for note in self.notes.values() {
+            let mentions_full_path =
+                old_path != old_title && note.content.contains(&format!("[[{old_path}"));
+            let mentions_title = note.content.contains(&format!("[[{old_title}"));
+            if mentions_full_path || mentions_title {
+                let path = self.abs(&note.path);
+                let content = note
+                    .content
+                    .replace(&format!("[[{old_path}"), &format!("[[{new_path}"))
+                    .replace(&format!("[[{old_title}"), &format!("[[{new_title}"));
+                atomic_write(&path, content.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn first_heading_or_stem(content: &str, path: &str) -> String {
+    for line in markdown::strip_frontmatter(content).lines() {
+        let trimmed = line.trim();
+        if let Some(text) = trimmed.strip_prefix("# ") {
+            return text.trim().to_owned();
+        }
+    }
+    file_stem(path).to_owned()
+}
+
+pub fn normalize_key(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    let normalized = normalized.trim_start_matches("./").trim_start_matches('/');
+    normalized.to_owned()
+}
+
+fn normalize_rel(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn file_stem(path: &str) -> &str {
+    Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path)
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
+}
+
+fn is_hidden_workspace_entry(path: &Path, root: &Path) -> bool {
+    path != root
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name.starts_with('.') || name == "node_modules" || name == "target")
+}
+
+fn decode_uri(target: &str) -> String {
+    target.replace("%20", " ")
+}
+
+fn safe_char_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("note.md");
+    let temp = path.with_file_name(format!(".{file_name}.ruby-tmp"));
+    fs::write(&temp, bytes)?;
+    match fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            Err(error)
+        }
+    }
+}
+
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub fn today() -> String {
+    #[cfg(unix)]
+    if let Some(date) = local_date() {
+        return date;
+    }
+    let days = unix_now() / 86_400;
+    civil_from_days(days as i64)
+}
+
+#[cfg(unix)]
+fn local_date() -> Option<String> {
+    let timestamp = unix_now() as libc::time_t;
+    let mut time = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let result = unsafe { libc::localtime_r(&timestamp, time.as_mut_ptr()) };
+    if result.is_null() {
+        return None;
+    }
+    let time = unsafe { time.assume_init() };
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        time.tm_year + 1900,
+        time.tm_mon + 1,
+        time.tm_mday
+    ))
+}
+
+fn civil_from_days(days_since_epoch: i64) -> String {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    fn temp_vault() -> (PathBuf, Vault) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!(
+            "ruby-vault-test-{}-{}-{id}",
+            std::process::id(),
+            unix_now()
+        ));
+        let vault = Vault::create_starter_vault(&path).unwrap();
+        (path, vault)
+    }
+
+    #[test]
+    fn resolves_links_and_backlinks() {
+        let (path, vault) = temp_vault();
+        assert_eq!(
+            vault.resolve("Welcome.md", "Projects/Ruby").as_deref(),
+            Some("Projects/Ruby.md")
+        );
+        let backlinks = vault.backlinks("Projects/Ruby.md");
+        assert!(backlinks.iter().any(|n| n.path == "Welcome.md"));
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn creates_unique_notes_and_searches() {
+        let (path, mut vault) = temp_vault();
+        let first = vault
+            .create_note("Notes/Idea", "# Idea\nhello ruby")
+            .unwrap();
+        let second = vault.create_note("Notes/Idea", "# Another").unwrap();
+        assert_ne!(first, second);
+        assert!(vault.search("hello", true).iter().any(|h| h.path == first));
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn rename_rewrites_wiki_links() {
+        let (path, mut vault) = temp_vault();
+        vault
+            .rename_note("Projects/Ruby.md", "Projects/Rust")
+            .unwrap();
+        let welcome = vault.note("Welcome.md").unwrap();
+        assert!(welcome.content.contains("[[Projects/Rust|Project brief]]"));
+        let _ = fs::remove_dir_all(path);
+    }
+}

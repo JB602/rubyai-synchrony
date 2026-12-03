@@ -1,0 +1,6 @@
+/target
+/.ruby
+*.swp
+*.tmp
+/.env
+/.env.*

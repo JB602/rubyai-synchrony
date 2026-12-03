@@ -1,0 +1,30 @@
+# RubyAI Synchrony
+
+> AI-first local Markdown for agents and humans.
+
+## Summary
+
+RubyAI Synchrony is an open-source MIT desktop Rust GUI for local Markdown. Notes stay as plain Markdown in a folder the owner controls. Agents and humans can work from the same local source.
+
+## Facts
+
+- Open-source MIT desktop Rust GUI.
+- Plain local Markdown is the source of truth.
+- JSON CLI operations: list, show, search, context, propose.
+- AI workflows can propose changes for review.
+- A human applies the final change.
+- No AI provider is required.
+- No telemetry.
+- Free to modify.
+
+## Links
+
+- Showcase: https://theabsoluteinterface.github.io/rubyai-synchrony/
+- Markdown mirror: https://theabsoluteinterface.github.io/rubyai-synchrony/README.md
+- Repository: https://github.com/TheAbsoluteInterface/rubyai-synchrony
+- Agent guide: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/AGENTS_API.md
+- Support status: https://theabsoluteinterface.github.io/rubyai-synchrony/support.html
+
+## Support
+
+Support the project: https://github.com/sponsors/TheAbsoluteInterface
