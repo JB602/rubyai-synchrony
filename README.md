@@ -4,7 +4,9 @@
 
 Write in a native desktop app. Give agents focused context through a JSON CLI. Review their proposals before applying them.
 
-[Website](https://theabsoluteinterface.github.io/rubyai-synchrony/) · [Agent guide](docs/AGENTS_API.md) · [Donate](https://github.com/sponsors/TheAbsoluteInterface)
+**[Explore the website](https://theabsoluteinterface.github.io/rubyai-synchrony/)**
+
+[Agent guide](docs/AGENTS_API.md) · [Donate](https://github.com/sponsors/TheAbsoluteInterface)
 
 ## A lighter footprint
 
