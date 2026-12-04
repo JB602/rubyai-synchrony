@@ -773,17 +773,19 @@ impl GraphState {
             };
         }
 
+        let overview = graph_overview(data, selected);
+        let view = overview.as_ref().unwrap_or(data);
         let center = rect.center() + self.pan;
         let base_radius = (rect.width().min(rect.height()) * 0.34)
             .max(70.0_f32.min(rect.width().min(rect.height()) * 0.45));
         let radius = base_radius * self.zoom;
         self.positions.clear();
-        let count = data.nodes.len();
-        let selected = selected.and_then(|path| data.nodes.iter().position(|n| n.path == path));
+        let count = view.nodes.len();
+        let selected = selected.and_then(|path| view.nodes.iter().position(|n| n.path == path));
         let center_index = selected.unwrap_or(0);
         let mut selected_neighbors = vec![false; count];
         if let Some(selected) = selected {
-            for &(a, b) in &data.edges {
+            for &(a, b) in &view.edges {
                 if a == selected && b < count {
                     selected_neighbors[b] = true;
                 } else if b == selected && a < count {
@@ -814,7 +816,7 @@ impl GraphState {
             };
             self.positions.push(center + offset * radius);
         }
-        let radii: Vec<f32> = data
+        let radii: Vec<f32> = view
             .nodes
             .iter()
             .map(|node| {
@@ -841,7 +843,7 @@ impl GraphState {
 
         let mut related = vec![false; count];
         for pass in 0..3 {
-            for &(a, b) in &data.edges {
+            for &(a, b) in &view.edges {
                 let (Some(&pa), Some(&pb)) = (self.positions.get(a), self.positions.get(b)) else {
                     continue;
                 };
@@ -924,7 +926,7 @@ impl GraphState {
             let color = if focus { p.text } else { p.muted };
             let galley = line_galley(
                 &painter,
-                &data.nodes[i].title,
+                &view.nodes[i].title,
                 FontId::proportional(if focus { 12.5 } else { 11.5 }),
                 color,
                 width,
@@ -979,22 +981,49 @@ impl GraphState {
             );
         }
 
+        if overview.is_some() {
+            let label = if view.nodes.len() == data.nodes.len() {
+                format!("Links: {}/{}", view.edges.len(), data.edges.len())
+            } else {
+                format!(
+                    "Subset: {}/{} nodes, {}/{} links",
+                    view.nodes.len(),
+                    data.nodes.len(),
+                    view.edges.len(),
+                    data.edges.len()
+                )
+            };
+            let text = painter.layout_no_wrap(label, FontId::monospace(10.0), p.muted);
+            let badge = Rect::from_min_size(
+                rect.left_top() + vec2(8.0, 8.0),
+                text.size() + vec2(12.0, 8.0),
+            );
+            paint_cut_panel(
+                &painter,
+                badge,
+                3.0,
+                p.panel_alt,
+                Stroke::new(1.0, p.border),
+            );
+            painter.galley(badge.min + vec2(6.0, 4.0), text, p.muted);
+        }
+
         if let Some(i) = hovered.filter(|_| hover_tooltip) {
-            response.clone().on_hover_text(&data.nodes[i].title);
+            response.clone().on_hover_text(&view.nodes[i].title);
         }
         let mut result = GraphResponse {
             clicked: None,
             double_clicked: None,
         };
         if response.clicked() {
-            let hit = hovered.map(|i| data.nodes[i].path.clone());
+            let hit = hovered.map(|i| view.nodes[i].path.clone());
             if response.double_clicked() {
                 // A single click recenters the layout before the second click lands.
                 result.double_clicked = self
                     .last_clicked
                     .take()
                     .filter(|(id, path)| {
-                        *id == response.id && data.nodes.iter().any(|n| n.path == *path)
+                        *id == response.id && view.nodes.iter().any(|n| n.path == *path)
                     })
                     .map(|(_, path)| path)
                     .or(hit);
@@ -1005,6 +1034,86 @@ impl GraphState {
         }
         result
     }
+}
+
+const GRAPH_OVERVIEW_NODE_LIMIT: usize = 512;
+const GRAPH_OVERVIEW_EDGE_LIMIT: usize = 2048;
+
+fn graph_overview(data: &GraphData, selected: Option<&str>) -> Option<GraphData> {
+    if data.nodes.len() <= GRAPH_OVERVIEW_NODE_LIMIT
+        && data.edges.len() <= GRAPH_OVERVIEW_EDGE_LIMIT
+    {
+        return None;
+    }
+    if data.nodes.is_empty() {
+        return Some(GraphData::default());
+    }
+
+    let count = data.nodes.len();
+    let selected_index =
+        selected.and_then(|path| data.nodes.iter().position(|node| node.path == path));
+    let center = selected_index.unwrap_or(0);
+    let mut neighbors = vec![false; count];
+    if selected_index.is_some() {
+        for &(a, b) in &data.edges {
+            if a == center && b < count {
+                neighbors[b] = true;
+            } else if b == center && a < count {
+                neighbors[a] = true;
+            }
+        }
+    }
+
+    let mut indices = Vec::with_capacity(GRAPH_OVERVIEW_NODE_LIMIT);
+    let mut included = vec![false; count];
+    indices.push(center);
+    included[center] = true;
+    for (index, is_neighbor) in neighbors.iter().copied().enumerate() {
+        if is_neighbor && !included[index] && indices.len() < GRAPH_OVERVIEW_NODE_LIMIT {
+            indices.push(index);
+            included[index] = true;
+        }
+    }
+    for (index, is_included) in included.iter_mut().enumerate() {
+        if indices.len() == GRAPH_OVERVIEW_NODE_LIMIT {
+            break;
+        }
+        if !*is_included {
+            indices.push(index);
+            *is_included = true;
+        }
+    }
+
+    let mut remap = vec![usize::MAX; count];
+    let nodes = indices
+        .iter()
+        .enumerate()
+        .map(|(view_index, &source_index)| {
+            remap[source_index] = view_index;
+            data.nodes[source_index].clone()
+        })
+        .collect();
+    let mut edges = Vec::with_capacity(GRAPH_OVERVIEW_EDGE_LIMIT);
+    for selected_edges in [true, false] {
+        for &(a, b) in &data.edges {
+            if a >= count
+                || b >= count
+                || !included[a]
+                || !included[b]
+                || ((selected_index.is_some() && (a == center || b == center)) != selected_edges)
+            {
+                continue;
+            }
+            edges.push((remap[a], remap[b]));
+            if edges.len() == GRAPH_OVERVIEW_EDGE_LIMIT {
+                break;
+            }
+        }
+        if edges.len() == GRAPH_OVERVIEW_EDGE_LIMIT {
+            break;
+        }
+    }
+    Some(GraphData { nodes, edges })
 }
 
 pub fn titlebar_button(
@@ -1295,4 +1404,100 @@ pub fn shortcut_label(ui: &mut Ui, keys: &str, p: &Palette) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod graph_overview_tests {
+    use super::{GRAPH_OVERVIEW_EDGE_LIMIT, GRAPH_OVERVIEW_NODE_LIMIT, graph_overview};
+    use crate::vault::{GraphData, GraphNode};
+
+    fn dense_graph(node_count: usize, edges_per_node: usize) -> GraphData {
+        let nodes = (0..node_count)
+            .map(|index| GraphNode {
+                path: format!("N{index:05}.md"),
+                title: format!("Node {index:05}"),
+                degree: edges_per_node,
+            })
+            .collect();
+        let mut edges = Vec::with_capacity(node_count * edges_per_node);
+        for index in 0..node_count {
+            for offset in 1..=edges_per_node {
+                edges.push((index, (index + offset) % node_count));
+            }
+        }
+        GraphData { nodes, edges }
+    }
+
+    #[test]
+    fn dense_overview_is_bounded_deterministic_and_keeps_selected_neighbors_first() {
+        let mut data = dense_graph(25_000, 4);
+        let selected = 12_345;
+        for neighbor in 1..=1_000 {
+            data.edges.push((selected, neighbor));
+        }
+
+        let first = graph_overview(&data, Some("N12345.md")).unwrap();
+        let second = graph_overview(&data, Some("N12345.md")).unwrap();
+        assert_eq!(first.nodes.len(), GRAPH_OVERVIEW_NODE_LIMIT);
+        assert_eq!(first.edges.len(), GRAPH_OVERVIEW_EDGE_LIMIT);
+        assert_eq!(
+            first
+                .nodes
+                .iter()
+                .map(|node| &node.path)
+                .collect::<Vec<_>>(),
+            second
+                .nodes
+                .iter()
+                .map(|node| &node.path)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(first.edges, second.edges);
+        assert_eq!(first.nodes[0].path, "N12345.md");
+        for neighbor in 1..GRAPH_OVERVIEW_NODE_LIMIT {
+            assert_eq!(first.nodes[neighbor].path, format!("N{neighbor:05}.md"));
+        }
+        assert!(
+            first
+                .edges
+                .iter()
+                .all(|&(a, b)| { a < first.nodes.len() && b < first.nodes.len() })
+        );
+        let selected_edges = first
+            .edges
+            .iter()
+            .take_while(|&&(a, b)| a == 0 || b == 0)
+            .count();
+        assert!(selected_edges > 0);
+        assert!(
+            first.edges[selected_edges..]
+                .iter()
+                .all(|&(a, b)| a != 0 && b != 0)
+        );
+    }
+
+    #[test]
+    fn ordinary_graph_uses_original_data_without_overview_copy() {
+        let data = dense_graph(32, 3);
+        assert!(graph_overview(&data, Some("N00012.md")).is_none());
+    }
+
+    #[test]
+    fn edge_only_overflow_is_capped_and_keeps_selected_edges() {
+        let nodes = (0..3)
+            .map(|index| GraphNode {
+                path: format!("N{index}.md"),
+                title: format!("Node {index}"),
+                degree: 3_000,
+            })
+            .collect();
+        let data = GraphData {
+            nodes,
+            edges: vec![(0, 1); GRAPH_OVERVIEW_EDGE_LIMIT + 500],
+        };
+        let overview = graph_overview(&data, Some("N0.md")).unwrap();
+        assert_eq!(overview.nodes.len(), 3);
+        assert_eq!(overview.edges.len(), GRAPH_OVERVIEW_EDGE_LIMIT);
+        assert!(overview.edges.iter().all(|&(a, b)| a == 0 || b == 0));
+    }
 }

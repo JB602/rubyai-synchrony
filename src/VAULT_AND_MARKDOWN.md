@@ -15,6 +15,13 @@ metadata; changed content is parsed again. Creation normally appends
 temporary file and renames it into place, then updates its in-memory note.
 Deleting moves a file or folder under `.ruby/trash/`.
 
+The desktop refreshes on filesystem notifications, on regained focus, and on
+manual refresh. It falls back to the 2.5-second poll if the native watcher
+cannot subscribe or reports an error. A filesystem that silently drops
+notifications may need a manual refresh. Only empty or missing vaults receive
+starter files. The file panel lays out only visible rows, and unchanged vault
+revisions reuse the note context and graph.
+
 `Note::from_source` stores content, timestamps, and parsed metadata. The
 index title is the first level-one heading or file stem. Tabs use the filename
 stem, so their labels can differ from search and graph labels.
@@ -22,7 +29,7 @@ stem, so their labels can differ from search and graph labels.
 ## Links and queries
 
 `Vault::resolve` tries root-relative paths, source-folder paths, and then
-case-insensitive title or stem matches. It strips a heading fragment and
+case-insensitive title or stem matches from an index. It strips a heading fragment and
 decodes encoded spaces. Ambiguous names can choose the first matching note
 in index order. Backlinks also compare title and stem text, so their match
 criteria are broader than graph edges.
@@ -31,8 +38,9 @@ criteria are broader than graph edges.
 sorts by score, and caps the result list at 250. A line number of zero
 indicates a title/path hit. `Vault::graph` emits a stable note list and
 directed edge pairs indexed into that list. Local graph expansion traverses
-incoming and outgoing links. The full view currently requests depth two
-for a local graph.
+incoming and outgoing links. The full view requests depth two for a local
+graph. Large displays show a labeled subset of up to 512 notes and 2,048
+links, prioritizing the selection and its neighbors.
 
 ## Parsing and rendering
 

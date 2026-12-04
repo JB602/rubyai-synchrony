@@ -13,6 +13,7 @@ mod theme;
 #[cfg(target_os = "linux")]
 mod tray;
 mod vault;
+mod vault_watch;
 mod widgets;
 mod workspace;
 

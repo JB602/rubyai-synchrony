@@ -51,6 +51,8 @@ pub struct Vault {
     pub notes: BTreeMap<String, Note>,
     pub folders: Vec<String>,
     pub last_scan: u64,
+    name_index: BTreeMap<String, Vec<String>>,
+    revision: u64,
 }
 
 impl Note {
@@ -93,6 +95,8 @@ impl Vault {
             notes: BTreeMap::new(),
             folders: Vec::new(),
             last_scan: 0,
+            name_index: BTreeMap::new(),
+            revision: 0,
         };
         vault.refresh()?;
         Ok(vault)
@@ -101,6 +105,7 @@ impl Vault {
     pub fn refresh(&mut self) -> std::io::Result<()> {
         let mut notes = BTreeMap::new();
         let mut folders = BTreeSet::new();
+        let mut changed = false;
         for entry in WalkDir::new(&self.root)
             .follow_links(false)
             .into_iter()
@@ -136,13 +141,26 @@ impl Vault {
                     note.modified = modified;
                     note
                 }
-                _ => Note::from_source(&self.root, rel.clone(), content, modified),
+                Some(_) | None => {
+                    changed = true;
+                    Note::from_source(&self.root, rel.clone(), content, modified)
+                }
             };
             notes.insert(rel, note);
         }
+        changed |= !self.notes.is_empty();
+        let folders: Vec<String> = folders.into_iter().collect();
+        changed |= self.folders != folders;
         self.notes = notes;
-        self.folders = folders.into_iter().collect();
+        self.folders = folders;
         self.last_scan = unix_now();
+        if changed {
+            self.name_index.clear();
+            for note in self.notes.values() {
+                index_note_name(&mut self.name_index, note);
+            }
+            self.bump_revision();
+        }
         Ok(())
     }
 
@@ -150,8 +168,16 @@ impl Vault {
         self.notes.get(&normalize_key(path))
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn save_note(&mut self, rel: &str, content: &str) -> std::io::Result<()> {
         let rel = normalize_key(rel);
+        let changed = self
+            .notes
+            .get(&rel)
+            .is_none_or(|note| note.content != content);
         let path = self.abs(&rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -159,8 +185,15 @@ impl Vault {
         atomic_write(&path, content.as_bytes())?;
         let modified = unix_now();
         let note = Note::from_source(&self.root, rel.clone(), content.to_owned(), modified);
+        if let Some(previous) = self.notes.remove(&rel) {
+            unindex_note_name(&mut self.name_index, &previous);
+        }
+        index_note_name(&mut self.name_index, &note);
         self.notes.insert(rel, note);
         self.last_scan = modified;
+        if changed {
+            self.bump_revision();
+        }
         Ok(())
     }
 
@@ -239,7 +272,10 @@ impl Vault {
             .unwrap_or("note.md");
         let target = trash.join(format!("{stamp}-{file_name}"));
         fs::rename(source, target)?;
-        self.notes.remove(&rel);
+        if let Some(note) = self.notes.remove(&rel) {
+            unindex_note_name(&mut self.name_index, &note);
+            self.bump_revision();
+        }
         Ok(())
     }
 
@@ -295,24 +331,9 @@ impl Vault {
                 return Some(local_md);
             }
         }
-        let target_lower = target.to_lowercase();
-        let basename_matches: Vec<String> = self
-            .notes
-            .iter()
-            .filter(|(path, note)| {
-                note.title.eq_ignore_ascii_case(&target_lower)
-                    || Path::new(path)
-                        .file_stem()
-                        .and_then(|v| v.to_str())
-                        .is_some_and(|stem| stem.eq_ignore_ascii_case(&target_lower))
-            })
-            .map(|(path, _)| path.clone())
-            .collect();
-        if basename_matches.len() == 1 {
-            Some(basename_matches[0].clone())
-        } else {
-            basename_matches.first().cloned()
-        }
+        self.name_index
+            .get(&target.to_lowercase())
+            .and_then(|paths| paths.first().cloned())
     }
 
     pub fn backlinks(&self, path: &str) -> Vec<&Note> {
@@ -544,6 +565,10 @@ impl Vault {
         self.root.join(rel)
     }
 
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
     pub fn unique_note_path(&self, requested: &str) -> String {
         let mut rel = normalize_key(requested);
         if rel.is_empty() {
@@ -682,6 +707,40 @@ fn normalize_rel(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+fn index_note_name(index: &mut BTreeMap<String, Vec<String>>, note: &Note) {
+    let title = note.title.to_lowercase();
+    let stem = file_stem(&note.path).to_lowercase();
+    for (name, is_stem) in [(title.as_str(), false), (stem.as_str(), true)] {
+        if name.is_empty() || (is_stem && stem == title) {
+            continue;
+        }
+        let paths = index.entry(name.to_owned()).or_default();
+        if let Err(position) = paths.binary_search(&note.path) {
+            paths.insert(position, note.path.clone());
+        }
+    }
+}
+
+fn unindex_note_name(index: &mut BTreeMap<String, Vec<String>>, note: &Note) {
+    let title = note.title.to_lowercase();
+    let stem = file_stem(&note.path).to_lowercase();
+    for (name, is_stem) in [(title.as_str(), false), (stem.as_str(), true)] {
+        if name.is_empty() || (is_stem && stem == title) {
+            continue;
+        }
+        let mut empty = false;
+        if let Some(paths) = index.get_mut(name) {
+            if let Ok(position) = paths.binary_search(&note.path) {
+                paths.remove(position);
+            }
+            empty = paths.is_empty();
+        }
+        if empty {
+            index.remove(name);
+        }
+    }
+}
+
 fn file_stem(path: &str) -> &str {
     Path::new(path)
         .file_stem()
@@ -808,6 +867,37 @@ mod tests {
     }
 
     #[test]
+    fn name_index_preserves_first_match_and_tracks_saved_titles() {
+        let (path, mut vault) = temp_vault();
+        vault.save_note("A.md", "# Shared title\n").unwrap();
+        vault.save_note("Z.md", "# Shared title\n").unwrap();
+        assert_eq!(
+            vault.resolve("source.md", "shared TITLE").as_deref(),
+            Some("A.md")
+        );
+
+        vault.save_note("A.md", "# Renamed title\n").unwrap();
+        assert_eq!(
+            vault.resolve("source.md", "shared title").as_deref(),
+            Some("Z.md")
+        );
+        assert_eq!(
+            vault.resolve("source.md", "renamed title").as_deref(),
+            Some("A.md")
+        );
+        vault.save_note("Accent.md", "# Café\n").unwrap();
+        assert_eq!(
+            vault.resolve("source.md", "CAFÉ").as_deref(),
+            Some("Accent.md")
+        );
+        let unchanged_revision = vault.revision();
+        vault.save_note("Accent.md", "# Café\n").unwrap();
+        assert_eq!(vault.revision(), unchanged_revision);
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn creates_unique_notes_and_searches() {
         let (path, mut vault) = temp_vault();
         let first = vault
@@ -822,22 +912,40 @@ mod tests {
     #[test]
     fn refresh_detects_same_length_external_edits_and_deletions() {
         let (path, mut vault) = temp_vault();
+        let initial_revision = vault.revision();
+        vault.refresh().unwrap();
+        assert_eq!(vault.revision(), initial_revision);
+
         let note = path.join("external.md");
         fs::write(&note, "# Alpha\n[[Welcome]]").unwrap();
         vault.refresh().unwrap();
+        let added_revision = vault.revision();
+        assert!(added_revision > initial_revision);
         assert_eq!(vault.note("external.md").unwrap().title, "Alpha");
         let content_ptr = vault.note("external.md").unwrap().content.as_ptr();
         vault.refresh().unwrap();
+        assert_eq!(vault.revision(), added_revision);
         assert_eq!(
             vault.note("external.md").unwrap().content.as_ptr(),
             content_ptr
         );
         fs::write(&note, "# Bravo\n[[Welcome]]").unwrap();
         vault.refresh().unwrap();
+        assert!(vault.revision() > added_revision);
         assert_eq!(vault.note("external.md").unwrap().title, "Bravo");
+        let edited_revision = vault.revision();
         fs::remove_file(note).unwrap();
         vault.refresh().unwrap();
+        assert!(vault.revision() > edited_revision);
         assert!(vault.note("external.md").is_none());
+
+        let deleted_revision = vault.revision();
+        fs::create_dir(path.join("empty-folder")).unwrap();
+        vault.refresh().unwrap();
+        let folder_revision = vault.revision();
+        assert!(folder_revision > deleted_revision);
+        vault.refresh().unwrap();
+        assert_eq!(vault.revision(), folder_revision);
         let _ = fs::remove_dir_all(path);
     }
 

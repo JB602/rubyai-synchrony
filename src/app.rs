@@ -1,7 +1,8 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
@@ -17,6 +18,7 @@ use crate::{
     review::{self, Review},
     theme::{self, Palette, ThemeMode, palette},
     vault::{self, SearchHit, Vault},
+    vault_watch::VaultWatch,
     widgets::{self, GraphState},
     workspace,
 };
@@ -77,6 +79,93 @@ struct Tab {
     saved: String,
     pinned: bool,
     scroll_to_line: Option<usize>,
+}
+
+#[derive(Default)]
+struct NoteContext {
+    backlinks: Vec<(String, String)>,
+    outgoing: Vec<(String, String)>,
+    mentions: Vec<(String, String, String)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct VaultViewKey {
+    root: PathBuf,
+    revision: u64,
+    note: Option<String>,
+}
+
+impl VaultViewKey {
+    fn new(vault: &Vault, note: Option<String>) -> Self {
+        Self {
+            root: vault.root.clone(),
+            revision: vault.revision(),
+            note,
+        }
+    }
+}
+
+struct FileRow {
+    path: String,
+    depth: usize,
+    folder: bool,
+}
+
+type FileTreeCache = (VaultViewKey, BTreeSet<String>, Rc<Vec<FileRow>>);
+
+fn file_rows(vault: &Vault, expanded: &BTreeSet<String>) -> Vec<FileRow> {
+    #[derive(Default)]
+    struct Children<'a> {
+        folders: Vec<&'a str>,
+        notes: Vec<&'a str>,
+    }
+
+    fn parent(path: &str) -> &str {
+        path.rsplit_once('/').map_or("", |(parent, _)| parent)
+    }
+
+    fn visit(
+        parent: &str,
+        depth: usize,
+        tree: &BTreeMap<&str, Children<'_>>,
+        expanded: &BTreeSet<String>,
+        rows: &mut Vec<FileRow>,
+    ) {
+        let Some(children) = tree.get(parent) else {
+            return;
+        };
+        for &path in &children.folders {
+            rows.push(FileRow {
+                path: path.to_owned(),
+                depth,
+                folder: true,
+            });
+            if expanded.contains(path) {
+                visit(path, depth + 1, tree, expanded, rows);
+            }
+        }
+        for &path in &children.notes {
+            rows.push(FileRow {
+                path: path.to_owned(),
+                depth,
+                folder: false,
+            });
+        }
+    }
+
+    let mut tree: BTreeMap<_, Children<'_>> = BTreeMap::new();
+    for folder in &vault.folders {
+        tree.entry(parent(folder)).or_default().folders.push(folder);
+    }
+    for note in vault.notes.keys() {
+        tree.entry(parent(note)).or_default().notes.push(note);
+    }
+    for children in tree.values_mut() {
+        children.folders.sort_unstable();
+    }
+    let mut rows = Vec::new();
+    visit("", 0, &tree, expanded, &mut rows);
+    rows
 }
 
 impl Tab {
@@ -278,6 +367,12 @@ pub struct RubyApp {
     status: String,
     last_autosave: f64,
     last_refresh: f64,
+    vault_watch: VaultWatch,
+    refresh_pending: bool,
+    window_focused: Option<bool>,
+    note_context: Option<(VaultViewKey, bool, Rc<NoteContext>)>,
+    graph_data: Option<(VaultViewKey, Rc<vault::GraphData>)>,
+    file_tree: Option<FileTreeCache>,
     history: Vec<(String, usize)>,
     history_index: isize,
     focus_search: bool,
@@ -299,10 +394,22 @@ impl RubyApp {
     }
 
     fn from_root(root: PathBuf, settings: Settings) -> Self {
-        let (vault, error, tabs) = match Vault::create_starter_vault(&root) {
+        let opened = match fs::read_dir(&root) {
+            Ok(mut entries) => match entries.next() {
+                None => Vault::create_starter_vault(&root),
+                Some(Ok(_)) => Vault::open_existing(root),
+                Some(Err(err)) => Err(err),
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Vault::create_starter_vault(&root)
+            }
+            Err(err) => Err(err),
+        };
+        let (vault, error, tabs) = match opened {
             Ok(vault) => {
                 let tabs = vault
                     .note("Welcome.md")
+                    .or_else(|| vault.notes.values().next())
                     .map(|n| vec![Tab::new(n.path.clone(), n.content.clone())])
                     .unwrap_or_default();
                 (Some(vault), None, tabs)
@@ -347,6 +454,12 @@ impl RubyApp {
             status: "Vault open".to_owned(),
             last_autosave: 0.0,
             last_refresh: 0.0,
+            vault_watch: VaultWatch::default(),
+            refresh_pending: false,
+            window_focused: None,
+            note_context: None,
+            graph_data: None,
+            file_tree: None,
             history: Vec::new(),
             history_index: -1,
             focus_search: false,
@@ -496,6 +609,8 @@ impl RubyApp {
     pub(crate) fn reset_window_clock(&mut self) {
         self.last_autosave = 0.0;
         self.last_refresh = 0.0;
+        self.vault_watch = VaultWatch::default();
+        self.window_focused = None;
     }
 
     fn save_recovery(&self) {
@@ -710,6 +825,9 @@ impl RubyApp {
                 self.settings.last_vault = Some(path.clone());
                 self.status = format!("Opened vault {}", path.display());
                 self.vault = Some(vault);
+                self.note_context = None;
+                self.graph_data = None;
+                self.file_tree = None;
                 self.review_open = false;
                 self.proposals.clear();
                 self.vault_error = None;
@@ -1004,7 +1122,7 @@ impl RubyApp {
         }
     }
 
-    fn titlebar(&mut self, root: &mut Ui) {
+    fn titlebar(&mut self, root: &mut Ui, backlinks: usize) {
         let p = palette(self.settings.theme);
         egui::Panel::top("titlebar")
             .exact_size(53.0)
@@ -1203,12 +1321,8 @@ impl RubyApp {
                                 .size(10.5)
                                 .color(p.faint),
                             );
-                            let links = self
-                                .vault
-                                .as_ref()
-                                .map_or(0, |v| v.backlinks(&tab.path).len());
                             ui.label(
-                                RichText::new(format!("{links} backlinks"))
+                                RichText::new(format!("{backlinks} backlinks"))
                                     .monospace()
                                     .size(10.5)
                                     .color(p.faint),
@@ -1383,62 +1497,44 @@ impl RubyApp {
             );
             return;
         };
-        let mut notes: Vec<String> = vault.notes.keys().cloned().collect();
-        notes.sort();
-        let folders = vault.folders.clone();
+        let key = VaultViewKey::new(vault, None);
+        let rows = match &self.file_tree {
+            Some((cached_key, expanded, rows))
+                if *cached_key == key && *expanded == self.expanded_folders =>
+            {
+                rows.clone()
+            }
+            _ => {
+                let rows = Rc::new(file_rows(vault, &self.expanded_folders));
+                self.file_tree = Some((key, self.expanded_folders.clone(), rows.clone()));
+                rows
+            }
+        };
         let active = self.active_path();
         ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.file_tree(ui, "", &folders, &notes, active.as_deref(), 0, p);
+            .show_rows(ui, 25.0, rows.len(), |ui, range| {
+                for row in &rows[range] {
+                    ui.push_id((&row.path, row.folder), |ui| {
+                        self.file_tree_row(ui, row, active.as_deref(), p);
+                    });
+                }
             });
     }
 
-    fn file_tree(
-        &mut self,
-        ui: &mut Ui,
-        prefix: &str,
-        folders: &[String],
-        notes: &[String],
-        active: Option<&str>,
-        depth: usize,
-        p: &Palette,
-    ) {
-        let mut direct_folders: Vec<String> = folders
-            .iter()
-            .filter(|f| {
-                let parent = Path::new(*f)
-                    .parent()
-                    .map(|x| x.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
-                parent == prefix.trim_end_matches('/')
-            })
-            .cloned()
-            .collect();
-        direct_folders.sort();
-        let direct_notes: Vec<String> = notes
-            .iter()
-            .filter(|n| {
-                let parent = Path::new(*n)
-                    .parent()
-                    .map(|x| x.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
-                parent == prefix.trim_end_matches('/')
-            })
-            .cloned()
-            .collect();
-
-        for folder in direct_folders {
-            let expanded = self.expanded_folders.contains(&folder);
-            let label = Path::new(&folder)
+    fn file_tree_row(&mut self, ui: &mut Ui, row: &FileRow, active: Option<&str>, p: &Palette) {
+        let indent = 4.0 + row.depth as f32 * 14.0;
+        if row.folder {
+            let folder = &row.path;
+            let expanded = self.expanded_folders.contains(folder);
+            let label = Path::new(folder)
                 .file_name()
                 .and_then(|s| s.to_str())
-                .unwrap_or(&folder);
-            let response =
-                widgets::folder_sidebar_row(ui, label, expanded, 4.0 + depth as f32 * 14.0, p);
+                .unwrap_or(folder);
+            let response = widgets::folder_sidebar_row(ui, label, expanded, indent, p);
             if response.clicked() {
                 if expanded {
-                    self.expanded_folders.remove(&folder);
+                    self.expanded_folders.remove(folder);
                 } else {
                     self.expanded_folders.insert(folder.clone());
                 }
@@ -1453,7 +1549,7 @@ impl RubyApp {
                     ui.close();
                 }
                 if ui.button("Rename folder").clicked() {
-                    let name = Path::new(&folder)
+                    let name = Path::new(folder)
                         .file_name()
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
@@ -1472,34 +1568,25 @@ impl RubyApp {
                     ui.close();
                 }
             });
-            if expanded {
-                self.file_tree(ui, &folder, folders, notes, active, depth + 1, p);
-            }
-        }
-        for note in direct_notes {
-            let title = Path::new(&note)
+        } else {
+            let note = &row.path;
+            let title = Path::new(note)
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or(&note);
+                .unwrap_or(note);
             let selected = active == Some(note.as_str());
-            let response = widgets::sidebar_row(
-                ui,
-                widgets::note_icon(title),
-                title,
-                selected,
-                4.0 + depth as f32 * 14.0,
-                p,
-            );
+            let response =
+                widgets::sidebar_row(ui, widgets::note_icon(title), title, selected, indent, p);
             if response.clicked() {
-                self.open_note(&note);
+                self.open_note(note);
             }
             response.context_menu(|ui| {
                 if ui.button("Open in new tab").clicked() {
-                    self.open_note(&note);
+                    self.open_note(note);
                     ui.close();
                 }
                 if ui.button("Rename").clicked() {
-                    let name = Path::new(&note)
+                    let name = Path::new(note)
                         .file_stem()
                         .and_then(|s| s.to_str())
                         .unwrap_or("")
@@ -1511,7 +1598,7 @@ impl RubyApp {
                     ui.close();
                 }
                 if ui.button("Bookmark").clicked() {
-                    if let Some(index) = self.settings.bookmarks.iter().position(|p| p == &note) {
+                    if let Some(index) = self.settings.bookmarks.iter().position(|p| p == note) {
                         self.settings.bookmarks.remove(index);
                     } else {
                         self.settings.bookmarks.push(note.clone());
@@ -1824,10 +1911,59 @@ impl RubyApp {
             });
     }
 
+    fn cached_note_context(&mut self) -> Option<Rc<NoteContext>> {
+        let vault = self.vault.as_ref()?;
+        let path = self.active()?.path.clone();
+        let key = VaultViewKey::new(vault, Some(path.clone()));
+        let details = self.settings.right_sidebar;
+        if let Some((cached_key, cached_details, value)) = &self.note_context
+            && *cached_key == key
+            && *cached_details == details
+        {
+            return Some(value.clone());
+        }
+        let paths = |notes: Vec<&vault::Note>| -> Vec<_> {
+            notes
+                .into_iter()
+                .map(|note| (note.path.clone(), note.title.clone()))
+                .collect()
+        };
+        let mut value = NoteContext {
+            backlinks: paths(vault.backlinks(&path)),
+            ..NoteContext::default()
+        };
+        if details {
+            value.outgoing = paths(vault.outgoing(&path));
+            value.mentions = vault
+                .unlinked_mentions(&path)
+                .into_iter()
+                .map(|(note, line)| (note.path.clone(), note.title.clone(), line))
+                .collect();
+        }
+        let value = Rc::new(value);
+        self.note_context = Some((key, details, value.clone()));
+        Some(value)
+    }
+
+    fn cached_graph(&mut self) -> Option<Rc<vault::GraphData>> {
+        let vault = self.vault.as_ref()?;
+        let center = self.graph_focus.then(|| self.active_path()).flatten();
+        let key = VaultViewKey::new(vault, center);
+        if let Some((cached_key, value)) = &self.graph_data
+            && *cached_key == key
+        {
+            return Some(value.clone());
+        }
+        let value = Rc::new(vault.graph(key.note.as_deref(), 2));
+        self.graph_data = Some((key, value.clone()));
+        Some(value)
+    }
+
     fn right_panel(&mut self, root: &mut Ui) {
         if !self.settings.right_sidebar {
             return;
         }
+        let context = self.cached_note_context().unwrap_or_default();
         let p = palette(self.settings.theme);
         let width = (root.ctx().content_rect().width() * 0.19).clamp(210.0, 275.0);
         egui::Panel::right("right-sidebar")
@@ -1853,28 +1989,11 @@ impl RubyApp {
                 let path = tab.path.clone();
                 let buffer = tab.buffer.clone();
                 let title = tab.title.clone();
-                let (backlink_paths, outgoing_paths, mention_data) =
-                    self.vault.as_ref().map_or_else(
-                        || (Vec::new(), Vec::new(), Vec::new()),
-                        |vault| {
-                            let backlinks: Vec<(String, String)> = vault
-                                .backlinks(&path)
-                                .into_iter()
-                                .map(|n| (n.path.clone(), n.title.clone()))
-                                .collect();
-                            let outgoing: Vec<(String, String)> = vault
-                                .outgoing(&path)
-                                .into_iter()
-                                .map(|n| (n.path.clone(), n.title.clone()))
-                                .collect();
-                            let mentions: Vec<(String, String, String)> = vault
-                                .unlinked_mentions(&path)
-                                .into_iter()
-                                .map(|(n, line)| (n.path.clone(), n.title.clone(), line))
-                                .collect();
-                            (backlinks, outgoing, mentions)
-                        },
-                    );
+                let NoteContext {
+                    backlinks: backlink_paths,
+                    outgoing: outgoing_paths,
+                    mentions: mention_data,
+                } = context.as_ref();
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("NOTE CONTEXT")
@@ -1945,14 +2064,14 @@ impl RubyApp {
                             if widgets::sidebar_row(
                                 ui,
                                 widgets::Icon::ArrowLeft,
-                                &backlink_title,
+                                backlink_title,
                                 false,
                                 0.0,
                                 &p,
                             )
                             .clicked()
                             {
-                                self.open_note(&backlink_path);
+                                self.open_note(backlink_path);
                             }
                         }
                         ui.add_space(8.0);
@@ -1966,14 +2085,14 @@ impl RubyApp {
                             if widgets::sidebar_row(
                                 ui,
                                 widgets::Icon::ArrowRight,
-                                &outgoing_title,
+                                outgoing_title,
                                 false,
                                 0.0,
                                 &p,
                             )
                             .clicked()
                             {
-                                self.open_note(&outgoing_path);
+                                self.open_note(outgoing_path);
                             }
                         }
                         ui.add_space(8.0);
@@ -1994,13 +2113,13 @@ impl RubyApp {
                             let response = widgets::detail_icon_button(
                                 ui,
                                 widgets::Icon::Search,
-                                &mention_title,
-                                &line,
+                                mention_title,
+                                line,
                                 false,
                                 &p,
                             );
                             if response.clicked() {
-                                self.open_note(&mention_path);
+                                self.open_note(mention_path);
                             }
                         }
                         ui.add_space(10.0);
@@ -3031,23 +3150,20 @@ impl RubyApp {
             self.process_shortcuts(&ctx);
         }
         self.background_tasks(&ctx);
-        self.titlebar(root);
+        let backlinks = self.cached_note_context().map_or(0, |c| c.backlinks.len());
+        self.titlebar(root, backlinks);
         self.navigation_rail(root);
-        let graph = (self.show_graph_page || self.side_view == SideView::Graph).then(|| {
-            let center = self.graph_focus.then(|| self.active_path()).flatten();
-            self.vault
-                .as_ref()
-                .map(|v| v.graph(center.as_deref(), 2))
-                .unwrap_or_default()
-        });
-        self.left_panel(root, graph.as_ref());
+        let graph = (self.show_graph_page || self.side_view == SideView::Graph)
+            .then(|| self.cached_graph().unwrap_or_default());
+        self.left_panel(root, graph.as_deref());
         self.right_panel(root);
-        self.central_panel(root, graph.as_ref());
+        self.central_panel(root, graph.as_deref());
         self.overlays(&ctx);
         if std::mem::take(&mut self.copy_context) {
             self.copy_agent_context(&ctx);
         }
         resize_window_edges(&ctx);
+        self.autosave(&ctx);
 
         if let Some(error) = self.vault_error.clone() {
             let error_palette = palette(self.settings.theme);
@@ -3087,14 +3203,41 @@ impl RubyApp {
     }
 
     fn background_tasks(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
-        if now - self.last_refresh >= 2.5 {
-            self.last_refresh = now;
-            if let Some(vault) = &mut self.vault {
+        let (now, focused) = ctx.input(|i| (i.time, i.focused));
+        let regained_focus = self.window_focused.replace(focused) == Some(false) && focused;
+        if let Some(vault) = &mut self.vault {
+            let attached = self.vault_watch.attach(&vault.root, ctx);
+            let notified = self.vault_watch.needs_refresh();
+            self.refresh_pending |= attached || notified || regained_focus;
+            let native = self.vault_watch.is_native();
+            let since_refresh = now - self.last_refresh;
+            if (self.refresh_pending && since_refresh >= 0.25) || (!native && since_refresh >= 2.5)
+            {
+                self.last_refresh = now;
+                self.refresh_pending = false;
                 let _ = vault.refresh();
             }
+            if self.refresh_pending {
+                ctx.request_repaint_after(Duration::from_secs_f64(
+                    (self.last_refresh + 0.25 - now).max(0.01),
+                ));
+            } else if !native {
+                ctx.request_repaint_after(Duration::from_secs_f64(
+                    (self.last_refresh + 2.5 - now).max(0.01),
+                ));
+            }
         }
-        if self.settings.auto_save && now - self.last_autosave >= 1.4 {
+    }
+
+    fn autosave(&mut self, ctx: &egui::Context) {
+        if self.settings.auto_save && self.tabs.iter().any(Tab::dirty) {
+            let now = ctx.input(|i| i.time);
+            if now - self.last_autosave < 1.4 {
+                ctx.request_repaint_after(Duration::from_secs_f64(
+                    (self.last_autosave + 1.4 - now).max(0.01),
+                ));
+                return;
+            }
             self.last_autosave = now;
             match self.save_all() {
                 Ok(0) => {}
@@ -3104,14 +3247,11 @@ impl RubyApp {
                 }
                 Err(error) => self.status = error,
             }
+            ctx.request_repaint();
+            if self.tabs.iter().any(Tab::dirty) {
+                ctx.request_repaint_after(Duration::from_secs_f64(1.4));
+            }
         }
-        let refresh_in = (self.last_refresh + 2.5 - now).max(0.01);
-        let next = if self.settings.auto_save {
-            refresh_in.min((self.last_autosave + 1.4 - now).max(0.01))
-        } else {
-            refresh_in
-        };
-        ctx.request_repaint_after(Duration::from_secs_f64(next));
     }
 }
 
@@ -3339,6 +3479,69 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         std::env::temp_dir().join(format!("ruby-{name}-{}-{id}", std::process::id()))
+    }
+
+    #[test]
+    fn view_caches_track_vault_edits_and_active_note() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = RubyApp::from_root(root.path().to_owned(), Settings::default());
+        let first = app.cached_note_context().unwrap();
+        let graph = app.cached_graph().unwrap();
+        assert!(Rc::ptr_eq(&first, &app.cached_note_context().unwrap()));
+        assert!(Rc::ptr_eq(&graph, &app.cached_graph().unwrap()));
+
+        fs::create_dir_all(root.path().join("Reports/2026")).unwrap();
+        fs::write(
+            root.path().join("Reports/2026/Draft.md"),
+            "# Draft\n[[Welcome]]\n",
+        )
+        .unwrap();
+        app.vault.as_mut().unwrap().refresh().unwrap();
+        let updated = app.cached_note_context().unwrap();
+        assert!(
+            updated
+                .backlinks
+                .iter()
+                .any(|(path, _)| path == "Reports/2026/Draft.md")
+        );
+        assert!(!Rc::ptr_eq(&graph, &app.cached_graph().unwrap()));
+
+        let vault = app.vault.as_ref().unwrap();
+        let collapsed = file_rows(vault, &BTreeSet::new());
+        assert!(
+            collapsed
+                .iter()
+                .any(|row| row.path == "Reports" && row.folder)
+        );
+        assert!(!collapsed.iter().any(|row| row.path.ends_with("Draft.md")));
+        let expanded = file_rows(
+            vault,
+            &BTreeSet::from(["Reports".into(), "Reports/2026".into()]),
+        );
+        assert!(
+            expanded
+                .iter()
+                .any(|row| row.path == "Reports/2026/Draft.md" && row.depth == 2)
+        );
+
+        app.open_note("Reports/2026/Draft.md");
+        let focused = app.cached_note_context().unwrap();
+        assert!(
+            focused
+                .outgoing
+                .iter()
+                .any(|(path, _)| path == "Welcome.md")
+        );
+    }
+
+    #[test]
+    fn existing_vault_opens_without_starter_notes() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Existing.md"), "# Existing vault").unwrap();
+        let app = RubyApp::from_root(root.path().to_owned(), Settings::default());
+        assert_eq!(app.active_path().as_deref(), Some("Existing.md"));
+        assert_eq!(app.vault.as_ref().unwrap().notes.len(), 1);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
     fn shortcut(input: &egui::RawInput, key: Key, shift: bool) -> egui::RawInput {
