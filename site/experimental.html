@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" class="lab-scroll">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f4f1">
+    <meta name="robots" content="noindex, follow">
+    <link rel="canonical" href="https://theabsoluteinterface.github.io/rubyai-synchrony/">
+    <link rel="icon" href="media/ruby.png" type="image/png">
+    <title>RubyAI Synchrony | experimental preset</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="experimental.css">
+  </head>
+  <body class="lab" id="top">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="lab-header">
+      <a class="brand" href="#top" aria-label="RubyAI Synchrony, top of page">
+        <span class="brand-mark"><img src="media/ruby.png" width="24" height="24" alt=""></span>
+        <span class="brand-name">RubyAI Synchrony</span>
+      </a>
+      <nav class="lab-index" aria-label="Page sections">
+        <a href="#benchmark">Benchmark</a>
+        <a href="#workflow">Workflow</a>
+      </nav>
+      <nav class="preset-nav" aria-label="Website preset">
+        <a href="index.html">Current</a>
+        <a href="experimental.html" aria-current="page">experimental</a>
+      </nav>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <section class="lab-hero" aria-labelledby="lab-title">
+        <div class="lab-shell lab-hero-inner">
+          <p class="lab-kicker">Open source / native Rust</p>
+          <h1 id="lab-title">RubyAI <span>Synchrony</span></h1>
+          <p class="lab-lede">Local Markdown for you and your AI agents.</p>
+          <div class="lab-actions">
+            <a class="lab-button" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony#start">Get started</a>
+            <a class="lab-button lab-button-outline" href="#benchmark">View benchmark</a>
+          </div>
+          <figure class="lab-workspace">
+            <figcaption>
+              <span>Desktop workspace</span>
+              <a href="media/workspace.webp">Full size</a>
+            </figcaption>
+            <img src="media/workspace.webp" width="1440" height="900" fetchpriority="high" alt="Field Notes open in RubyAI, with the vault on the left and backlinks on the right">
+          </figure>
+        </div>
+      </section>
+
+      <section class="lab-band" id="benchmark" tabindex="-1" aria-labelledby="benchmark-title">
+        <div class="lab-shell lab-benchmark">
+          <div>
+            <p class="lab-kicker">Idle benchmark / Linux</p>
+            <h2 id="benchmark-title"><strong>88%</strong> less private RAM</h2>
+            <p>One test against Obsidian 1.15.1. Same small vault, same machine.</p>
+            <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/BENCHMARK.md">Test conditions</a>
+          </div>
+          <div>
+            <table class="lab-table">
+              <caption>Idle averages</caption>
+              <thead><tr><th scope="col">Metric</th><th scope="col">RubyAI</th><th scope="col">Obsidian</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Private RAM</th><td><strong>34 MiB</strong></td><td>290 MiB</td></tr>
+                <tr><th scope="row">CPU (one core)</th><td>0.1%</td><td>0.0%</td></tr>
+                <tr><th scope="row">GPU memory</th><td>20 MiB</td><td>31 MiB</td></tr>
+              </tbody>
+            </table>
+            <p class="lab-note">GPU memory is driver-reported. Obsidian logged a Vulkan compatibility warning.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="lab-band lab-workflow" id="workflow" tabindex="-1" aria-labelledby="workflow-title">
+        <div class="lab-shell lab-workflow-grid">
+          <div>
+            <p class="lab-kicker">Agent workflow</p>
+            <h2 id="workflow-title">Agents draft.<br>You decide.</h2>
+            <p>Agents use a local JSON CLI to read context and submit drafts. You review changes before they reach your notes.</p>
+            <p class="lab-code"><code>./target/release/ruby-vault agent --vault ./vault context "Notes/Plan.md"</code></p>
+            <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/AGENTS_API.md">CLI guide</a>
+          </div>
+          <figure class="lab-review">
+            <img src="media/review.webp" width="1440" height="900" fetchpriority="low" alt="Proposal inbox comparing the original note with suggested changes, with Reject and Apply controls">
+            <figcaption>
+              <span>Proposal inbox</span>
+              <a href="media/review.webp">Full size</a>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+    </main>
+
+    <footer class="lab-footer">
+      <div class="lab-shell footer-inner">
+        <p>RubyAI Synchrony / MIT licensed</p>
+        <nav class="footer-nav" aria-label="Footer navigation">
+          <a href="README.md">Markdown</a>
+          <a href="https://github.com/sponsors/TheAbsoluteInterface">Donate</a>
+          <a href="https://github.com/TheAbsoluteInterface/rubyai-synchrony">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+    <aside class="lab-ruler" aria-label="Page scroll ruler" hidden>
+      <output class="lab-reading" for="scroll-scrub" aria-hidden="true">00%</output>
+      <div class="lab-scale">
+        <input id="scroll-scrub" type="range" min="0" max="1000" value="0" aria-label="Page scroll position" aria-valuetext="0%">
+        <nav class="lab-stops" aria-label="Jump to section">
+          <a href="#top" title="Overview" aria-label="Overview">01</a>
+          <a href="#benchmark" title="Benchmark" aria-label="Benchmark">02</a>
+          <a href="#workflow" title="Agent workflow" aria-label="Agent workflow">03</a>
+        </nav>
+      </div>
+    </aside>
+    <script src="experimental.js"></script>
+  </body>
+</html>
