@@ -131,10 +131,14 @@ impl Vault {
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_secs());
-            notes.insert(
-                rel.clone(),
-                Note::from_source(&self.root, rel, content, modified),
-            );
+            let note = match self.notes.remove(&rel) {
+                Some(mut note) if note.content == content => {
+                    note.modified = modified;
+                    note
+                }
+                _ => Note::from_source(&self.root, rel.clone(), content, modified),
+            };
+            notes.insert(rel, note);
         }
         self.notes = notes;
         self.folders = folders.into_iter().collect();
@@ -812,6 +816,28 @@ mod tests {
         let second = vault.create_note("Notes/Idea", "# Another").unwrap();
         assert_ne!(first, second);
         assert!(vault.search("hello", true).iter().any(|h| h.path == first));
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn refresh_detects_same_length_external_edits_and_deletions() {
+        let (path, mut vault) = temp_vault();
+        let note = path.join("external.md");
+        fs::write(&note, "# Alpha\n[[Welcome]]").unwrap();
+        vault.refresh().unwrap();
+        assert_eq!(vault.note("external.md").unwrap().title, "Alpha");
+        let content_ptr = vault.note("external.md").unwrap().content.as_ptr();
+        vault.refresh().unwrap();
+        assert_eq!(
+            vault.note("external.md").unwrap().content.as_ptr(),
+            content_ptr
+        );
+        fs::write(&note, "# Bravo\n[[Welcome]]").unwrap();
+        vault.refresh().unwrap();
+        assert_eq!(vault.note("external.md").unwrap().title, "Bravo");
+        fs::remove_file(note).unwrap();
+        vault.refresh().unwrap();
+        assert!(vault.note("external.md").is_none());
         let _ = fs::remove_dir_all(path);
     }
 

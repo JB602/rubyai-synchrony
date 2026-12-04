@@ -9,7 +9,8 @@ or `~/.config/ruby-vault/settings.json` otherwise.
 
 `Vault::refresh` walks the root, skips dot entries, `node_modules`, and
 `target`, and reads UTF-8 `.md` and `.markdown` files. Entries use
-vault-relative strings with slash separators. Creation normally appends
+vault-relative strings with slash separators. Unchanged content reuses parsed
+metadata; changed content is parsed again. Creation normally appends
 `.md` and finds a numbered free name. `save_note` writes to a sibling
 temporary file and renames it into place, then updates its in-memory note.
 Deleting moves a file or folder under `.ruby/trash/`.

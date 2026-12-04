@@ -13,7 +13,7 @@ rechecking them, since the line numbers and behavior may change.
 | Persistence | Bookmarks are a flat vector of relative paths shared across vaults. Tabs, tab pins, history, and view mode live in memory. | Clarify vault-scoped state and migration expectations before adding persistence. |
 | Navigation | Source and split views reveal the search hit's source line. The inspector outline is display-only, and wiki-link navigation ignores heading fragments. | Add heading navigation and check that reveal behaves consistently between source and reading views. |
 | Markdown parsing | The custom parser covers a subset of Markdown and common extensions such as wiki links and callouts. Properties are flat key/value strings, tasks in reading view are display-only, and slide splitting scans horizontal delimiter lines. | Use fixture vaults with nested YAML, nested inline emphasis, task edits, links, and fenced slide delimiters when extending support. |
-| Scale | Refresh reads and reparses all notes periodically. The current buffer may be parsed more than once per frame. Backlinks and mentions scan the index, and the graph rebuilds node and edge data on demand. | Profile a realistic large vault before choosing metadata caches or incremental indexing. |
+| Scale | Refresh reads all notes periodically but reuses parsed metadata for unchanged content. The current buffer may be parsed more than once per frame. Backlinks and mentions scan the index, and the graph rebuilds node and edge data on demand. | Profile a realistic large vault before choosing further caches or incremental indexing. |
 
 Hosted accounts, cloud sync, publishing, and a plugin marketplace are outside
 Ruby's local-first scope.
