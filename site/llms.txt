@@ -16,7 +16,7 @@ RubyAI Synchrony is an open-source MIT desktop Rust GUI for local Markdown. Note
 - No AI provider is required.
 - No telemetry.
 - Free to modify.
-- One Linux idle small-vault test: 34 MiB private RAM for RubyAI versus 290 MiB for Obsidian 1.15.1, about 88% less. Conditions: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/BENCHMARK.md
+- One Linux idle test with 25,000 notes and 100,000 links: 201 vs 626 MiB private RAM, 0.00% sampled vs 0.75% CPU on one core, and 20 vs 43 MiB GPU memory against Obsidian 1.15.1. Conditions: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/BENCHMARK.md
 
 ## Links
 

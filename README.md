@@ -8,11 +8,18 @@ Write in a native desktop app. Give agents focused context through a JSON CLI. R
 
 [Agent guide](docs/AGENTS_API.md) · [Donate](https://github.com/sponsors/TheAbsoluteInterface)
 
-## A lighter footprint
+## 25,000-note benchmark
 
-**34 MiB vs 290 MiB private RAM**, about **88% less** than Obsidian 1.15.1 in
-one idle Linux small-vault test. CPU was near idle for both.
-[Test conditions and limitations](docs/BENCHMARK.md).
+**68% less private RAM** than Obsidian 1.15.1 in one idle Linux run. Both apps
+opened identical copies of a vault with 25,000 notes and 100,000 links.
+
+| Idle metric | RubyAI | Obsidian |
+| --- | ---: | ---: |
+| Private RAM | 201 MiB | 626 MiB |
+| CPU (one core) | 0.00% sampled | 0.75% |
+| GPU memory | 20 MiB | 43 MiB |
+
+[Test conditions and reproduction](docs/BENCHMARK.md).
 
 ![RubyAI Synchrony reading a Markdown note](site/media/workspace.webp)
 
