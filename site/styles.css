@@ -1112,3 +1112,14 @@ h1 span {
     transition: none;
   }
 }
+.benchmark-band { background: #eef3f0; color: #172220; padding: 4rem 1.5rem; }
+.benchmark-inner { max-width: 1200px; margin: auto; display: grid; grid-template-columns: 1fr 1.2fr; gap: 3rem; align-items: center; }
+.benchmark-inner h2 { font-size: 2.4rem; line-height: 1.1; margin: .5rem 0 1rem; }
+.benchmark-inner p { font-size: 1rem; line-height: 1.5; }
+.benchmark-results { min-width: 0; }
+.benchmark-row { display: grid; grid-template-columns: 1fr auto; gap: .5rem; margin-bottom: 1.5rem; font-size: 1rem; }
+.benchmark-row strong { font-size: 1.35rem; }
+.benchmark-row i { grid-column: 1 / -1; display: block; width: var(--bar); height: 10px; background: #c7394f; }
+.benchmark-row + .benchmark-row i { background: #277d70; }
+.benchmark-results a { color: #a4223d; text-decoration: underline; }
+@media (max-width: 720px) { .benchmark-inner { grid-template-columns: 1fr; gap: 1.5rem; } .benchmark-inner h2 { font-size: 2rem; } }

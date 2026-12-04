@@ -6,6 +6,12 @@ Write in a native desktop app. Give agents focused context through a JSON CLI. R
 
 [Website](https://theabsoluteinterface.github.io/rubyai-synchrony/) · [Agent guide](docs/AGENTS_API.md) · [Donate](https://github.com/sponsors/TheAbsoluteInterface)
 
+## A lighter footprint
+
+**34 MiB vs 290 MiB private RAM**, about **88% less** than Obsidian 1.15.1 in
+one idle Linux small-vault test. CPU was near idle for both.
+[Test conditions and limitations](docs/BENCHMARK.md).
+
 ![RubyAI Synchrony reading a Markdown note](site/media/workspace.webp)
 
 ## Start
@@ -36,12 +42,5 @@ See the [agent guide](docs/AGENTS_API.md) for revisions, draft submission, and p
 ## Explore
 
 Editing · split preview · search · links and backlinks · graph · tags · daily notes · templates · presentations
-
-## Idle memory
-
-In one small-vault Linux test, RubyAI used **35 MiB** of private RAM versus
-**287 MiB** for Obsidian 1.15.1, about **88% less**. Idle CPU was near zero
-for both. This is one measurement, not a speed or large-vault claim.
-[Conditions and limitations](docs/BENCHMARK.md).
 
 [Known gaps](docs/KNOWN_GAPS.md) · [Development](docs/DEVELOPMENT.md) · [License: MIT](LICENSE)

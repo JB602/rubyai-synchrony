@@ -24,7 +24,7 @@ Inspect the vault through the JSON CLI. Propose a candidate edit. Review the int
 
 ## Idle memory
 
-One Linux small-vault test measured 35 MiB private RAM for RubyAI and 287 MiB
+One Linux small-vault test measured 34 MiB private RAM for RubyAI and 290 MiB
 for Obsidian 1.15.1, about 88% less. [Test details](https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/BENCHMARK.md).
 
 ## Support

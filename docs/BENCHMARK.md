@@ -7,9 +7,9 @@ Markdown note. RubyAI Synchrony was a release build; Obsidian was the official
 
 | Average | RubyAI | Obsidian |
 | --- | ---: | ---: |
-| Private RAM (USS), all processes | 35 MiB | 287 MiB |
-| CPU, one-core scale | 0.2% | 0.0% |
-| GPU memory, all processes | 19 MiB | 32 MiB |
+| Private RAM (USS), all processes | 34 MiB | 290 MiB |
+| CPU, one-core scale | 0.1% | 0.0% |
+| GPU memory, all processes | 20 MiB | 31 MiB |
 
 USS excludes memory shared with other processes. GPU memory is driver-reported
 per-process memory, not GPU utilization. Obsidian logged a Wayland/Vulkan

@@ -3088,13 +3088,13 @@ impl RubyApp {
 
     fn background_tasks(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        if now - self.last_refresh > 2.5 {
+        if now - self.last_refresh >= 2.5 {
             self.last_refresh = now;
             if let Some(vault) = &mut self.vault {
                 let _ = vault.refresh();
             }
         }
-        if self.settings.auto_save && now - self.last_autosave > 1.4 {
+        if self.settings.auto_save && now - self.last_autosave >= 1.4 {
             self.last_autosave = now;
             match self.save_all() {
                 Ok(0) => {}
@@ -3105,7 +3105,13 @@ impl RubyApp {
                 Err(error) => self.status = error,
             }
         }
-        ctx.request_repaint_after(Duration::from_millis(700));
+        let refresh_in = (self.last_refresh + 2.5 - now).max(0.01);
+        let next = if self.settings.auto_save {
+            refresh_in.min((self.last_autosave + 1.4 - now).max(0.01))
+        } else {
+            refresh_in
+        };
+        ctx.request_repaint_after(Duration::from_secs_f64(next));
     }
 }
 
