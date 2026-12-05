@@ -1,18 +1,20 @@
 # RubyAI Synchrony
 
-> AI-first local Markdown for agents and humans.
+> Native desktop Markdown workspace with a versioned local JSON CLI.
 
 ## Summary
 
-RubyAI Synchrony is an open-source MIT desktop Rust GUI for local Markdown. Notes stay as plain Markdown in a folder the owner controls. Agents and humans can work from the same local source.
+RubyAI Synchrony is an MIT-licensed Rust desktop application. A vault is a local folder of .md and .markdown files shared by the desktop app and CLI. The CLI requires no model credentials and makes no network requests.
 
 ## Facts
 
 - Open-source MIT desktop Rust GUI.
 - Plain local Markdown is the source of truth.
-- JSON CLI operations: list, show, search, context, propose.
-- AI workflows can propose changes for review.
-- A human applies the final change.
+- `ruby-vault agent schema` lists capabilities and limits. Use `ruby-vault agent --vault PATH COMMAND` for vault operations.
+- `list [OFFSET]` returns up to 100 summaries with `data.next_offset` for pagination. `search QUERY` returns matching paths and snippets.
+- `show PATH` returns Markdown and a revision. `context PATH` adds link totals and up to 20 linked note summaries per direction.
+- `propose PATH REVISION REASON` accepts a complete Markdown draft on stdin, up to 256 KiB, and queues it under `.ruby/inbox/`. Pass `new` for a new note in an existing folder.
+- Only desktop review applies a CLI proposal. Source changes and unsaved editor buffers block Apply.
 - No AI provider is required.
 - No telemetry.
 - Free to modify.

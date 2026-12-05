@@ -1,16 +1,15 @@
-# Website presets
+# Website and archive
 
 | Preset | Page | Style |
 | --- | --- | --- |
-| experimental | [index.html](index.html) | Default homepage, with the scroll ruler |
+| Official | [index.html](index.html) | Homepage, agent reference, and current benchmark |
 | Current | [current.html](current.html) | Archived REX-inspired design |
 
-The preset links switch pages without scripts or saved browser settings. The
-exact Current design before the picker was added is tagged `site-current`.
-`experimental.html` redirects to the homepage so old links still work.
+The archive is available by its direct URL. Its original revision is tagged
+`site-current`. The former `experimental.html` URL redirects to the homepage.
 
 Both pages share product assets in `media/`. The homepage tracks the current
 benchmark in [`docs/BENCHMARK.md`](../docs/BENCHMARK.md); Current shows the
 historical small-vault test.
-The experimental stylesheet layers over shared styles without changing Current.
-Its scroll ruler progressively enhances the native scrollbar on wider screens.
+`showcase.css` layers over shared styles without changing the archived layout.
+The official site's scroll ruler enhances the native scrollbar on wider screens.

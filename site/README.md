@@ -1,6 +1,6 @@
 # RubyAI Synchrony
 
-AI-first local Markdown for agents and humans.
+A native desktop Markdown workspace with a versioned JSON CLI.
 
 [Open the showcase](https://theabsoluteinterface.github.io/rubyai-synchrony/)
 [View the repository](https://github.com/TheAbsoluteInterface/rubyai-synchrony)
@@ -18,9 +18,23 @@ RubyAI Synchrony is an open-source MIT desktop Rust GUI for local Markdown.
 - No telemetry.
 - Free to modify under the MIT license.
 
-## Flow
+## Agent interface
 
-Inspect the vault through the JSON CLI. Propose a candidate edit. Review the intent. A human applies what belongs in the source files.
+Run `ruby-vault agent schema` to inspect capabilities. Vault operations
+require `--vault PATH`. Read commands return `data` with `api_version: 1`.
+Failures return an `error` string on stderr and a nonzero exit status.
+
+- `list [OFFSET]`: up to 100 note summaries; continue with `data.next_offset`.
+- `search QUERY`: matching paths, snippets, line numbers, and scores.
+- `show PATH`: Markdown and revision for one note.
+- `context PATH`: one note under `data.note`, link totals, and up to 20
+  linked summaries per direction.
+- `propose PATH REVISION REASON`: queues a full Markdown draft from stdin,
+  up to 256 KiB. Use `new` for a new note in an existing folder.
+
+The desktop inbox applies or rejects proposals. Changed source notes and
+unsaved editor buffers block Apply. Pending drafts are stored under
+`.ruby/inbox/`, which can contain sensitive content.
 
 ## 25,000-note benchmark
 
