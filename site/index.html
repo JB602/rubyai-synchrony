@@ -155,40 +155,68 @@ ruby-vault agent --vault "$VAULT" context "Projects/Release.md"</code></pre>
           </dl>
         </div>
       </section>
-      <section class="lab-band" id="install" tabindex="-1" aria-labelledby="install-title">
-        <div class="lab-shell lab-detail">
-          <div class="lab-section-intro">
-            <p class="lab-kicker">Linux / macOS / Windows</p>
-            <h2 id="install-title">Install RubyAI</h2>
-            <p>Build from source, then choose an existing local folder for your Markdown vault.</p>
-            <h3 class="lab-install-heading">Manual build</h3>
-            <p>Install Git, stable Rust, and your platform's build tools.</p>
-            <pre class="lab-code"><code>git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
+      <div class="lab-install-tail">
+        <section class="lab-band" id="install" tabindex="-1" aria-labelledby="install-title">
+          <div class="lab-shell lab-detail">
+            <div class="lab-section-intro">
+              <h2 id="install-title">Install RubyAI</h2>
+              <p>Build from source on Linux, macOS, or Windows, then choose an existing folder for your Markdown vault.</p>
+              <h3 class="lab-install-heading">Manual build</h3>
+              <p>Install Git, stable Rust, and your platform's build tools.</p>
+              <pre class="lab-code"><code>git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
 cd rubyai-synchrony
 cargo build --release --locked</code></pre>
-            <ul class="lab-launch">
-              <li><strong>Linux and macOS:</strong> <code>./target/release/ruby-vault</code></li>
-              <li><strong>Windows (PowerShell):</strong> <code>.\target\release\ruby-vault.exe</code></li>
-            </ul>
-            <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/INSTALL.md">Prerequisites and manual configuration</a>
-          </div>
-          <div class="lab-prompt">
-            <div class="lab-prompt-bar">
-              <label for="install-prompt">Setup prompt for a terminal agent</label>
-              <button class="lab-button lab-button-outline" type="button" id="copy-install-prompt" hidden>Copy prompt</button>
+              <ul class="lab-launch">
+                <li><strong>Linux and macOS:</strong> <code>./target/release/ruby-vault</code></li>
+                <li><strong>Windows (PowerShell):</strong> <code>.\target\release\ruby-vault.exe</code></li>
+              </ul>
+              <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/INSTALL.md">Prerequisites and manual configuration</a>
             </div>
-            <textarea id="install-prompt" readonly rows="14" spellcheck="false">Set up RubyAI Synchrony on this computer. Use the official source at https://github.com/TheAbsoluteInterface/rubyai-synchrony.
+            <div class="lab-prompt">
+              <div class="lab-prompt-bar">
+                <label for="install-prompt">Setup prompt for a terminal agent</label>
+                <button class="lab-button lab-button-outline" type="button" id="copy-install-prompt" hidden>Copy prompt</button>
+              </div>
+              <textarea id="install-prompt" readonly rows="14" spellcheck="false">Set up RubyAI Synchrony on this computer. Use the official source at https://github.com/TheAbsoluteInterface/rubyai-synchrony.
 
 Check my OS, architecture, and build tools. Reuse an existing official checkout without changing my work, or ask where to clone it. Build with `cargo build --release --locked`. Ask before installing system packages or changing PATH. Do not elevate privileges for me.
 
 Ask which local folder should be my Markdown vault and get permission before creating it. Do not inspect, copy, or modify my notes. Verify the built executable with `--version` and `agent schema`. Run `setup --vault PATH --check` and show me the selected vault and settings paths. Ask me to quit RubyAI if it is open. After I confirm, record the vault with `setup --vault PATH`. Do not launch the app unless I ask. Finish with the exact launch command or the blocker.</textarea>
-            <div class="lab-prompt-footer">
-              <a class="text-link" href="install-prompt.txt">Plain text</a>
-              <span id="install-prompt-status" role="status"></span>
+              <div class="lab-prompt-footer">
+                <a class="text-link" href="install-prompt.txt">Plain text</a>
+                <span id="install-prompt-status" role="status"></span>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+
+        <section class="lab-band lab-workflow lab-first-session" aria-labelledby="first-session-title">
+          <div class="lab-shell lab-detail">
+            <div class="lab-section-intro">
+              <p class="lab-kicker">First session</p>
+              <h2 id="first-session-title">Connect two notes</h2>
+              <p>In a test vault, create <code>Notes/Launch.md</code> and <code>Projects/Release.md</code>. Add this excerpt to the launch note.</p>
+              <figure class="lab-example">
+                <figcaption>Notes/Launch.md</figcaption>
+                <pre class="lab-code"><code># Launch notes
+
+- [ ] Confirm the release date.
+- [ ] Draft the announcement.
+
+Related: [[Projects/Release]]</code></pre>
+              </figure>
+            </div>
+            <div>
+              <dl class="lab-spec">
+                <div><dt>Trace the link</dt><dd>Open the release note. Its Backlinks section points back to the launch note.</dd></div>
+                <div><dt>Share focused context</dt><dd>Run <strong>Copy agent context</strong> from the command palette to copy the active note, its revision, and linked-note summaries as JSON. Review the content before sharing it.</dd></div>
+                <div><dt>Review a draft</dt><dd>Ask an agent to propose a launch-day checklist for the release note. The proposal inbox shows the draft beside the original for comparison.</dd></div>
+              </dl>
+              <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/AGENTS_API.md">Agent interface examples</a>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
 
     <footer class="lab-footer">

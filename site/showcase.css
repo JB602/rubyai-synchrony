@@ -227,6 +227,14 @@
 }
 .lab-example .lab-code { margin-block-start: 0; }
 .lab-code code { font: inherit; }
+.lab-install-tail {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-block-size: calc(100vh - var(--bar-height));
+  min-block-size: calc(100dvh - var(--bar-height));
+}
+.lab-first-session { display: grid; }
+.lab-first-session .lab-detail { align-content: start; }
 .lab-install-heading { margin-block: 20px 8px; }
 .lab-launch { margin: 12px 0 0; padding-inline-start: 1.25em; }
 .lab-launch code { overflow-wrap: anywhere; }
