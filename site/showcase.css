@@ -227,6 +227,42 @@
 }
 .lab-example .lab-code { margin-block-start: 0; }
 .lab-code code { font: inherit; }
+.lab-install-heading { margin-block: 20px 8px; }
+.lab-launch { margin: 12px 0 0; padding-inline-start: 1.25em; }
+.lab-launch code { overflow-wrap: anywhere; }
+.lab-prompt { min-inline-size: 0; }
+.lab-prompt-bar, .lab-prompt-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+}
+.lab-prompt-bar {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-block-end: 0;
+  background: var(--paper);
+  font-weight: 650;
+}
+.lab-prompt .lab-button[hidden] { display: none; }
+.lab-prompt textarea {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 13rem;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: .875rem/1.6 var(--mono);
+}
+.lab-prompt-footer {
+  min-block-size: 44px;
+  color: var(--muted);
+  font-size: .875rem;
+}
 .lab-footer { border-block-start: 1px solid var(--line); }
 
 /* The native scrollbar stays usable beside the instrument rail. */

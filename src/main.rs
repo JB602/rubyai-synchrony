@@ -7,6 +7,7 @@
 mod agent;
 mod app;
 mod markdown;
+mod platform;
 mod review;
 mod source;
 mod theme;
@@ -20,24 +21,29 @@ mod workspace;
 use eframe::egui;
 
 const APP_ID: &str = env!("CARGO_PKG_NAME");
+const CUSTOM_WINDOW_FRAME: bool = cfg!(target_os = "linux");
 use theme::PRODUCT_NAME as APP_NAME;
 
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     if let Some(command) = args.next() {
         if command == "--help" || command == "-h" {
-            println!("{APP_NAME}\nUsage: ruby-vault [agent --help]");
+            println!("{APP_NAME}\nUsage: ruby-vault [agent --help | setup --vault PATH [--check]]");
             return Ok(());
         }
         if command == "--version" || command == "-V" {
             println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        if command != "agent" {
-            eprintln!("Usage: ruby-vault [agent --help]");
+        let result = if command == "agent" {
+            agent::cli(args)
+        } else if command == "setup" {
+            platform::setup(args)
+        } else {
+            eprintln!("Usage: ruby-vault [agent --help | setup --vault PATH [--check]]");
             std::process::exit(2);
-        }
-        if let Err(error) = agent::cli(args) {
+        };
+        if let Err(error) = result {
             eprintln!(
                 "{}",
                 serde_json::json!({"api_version": 1, "error": error.to_string()})
@@ -51,7 +57,7 @@ fn main() -> eframe::Result {
             .with_title(APP_NAME)
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([920.0, 600.0])
-            .with_decorations(false)
+            .with_decorations(!CUSTOM_WINDOW_FRAME)
             .with_icon(ruby_icon())
             .with_app_id(APP_ID),
         renderer: eframe::Renderer::Glow,

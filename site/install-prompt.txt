@@ -1,0 +1,5 @@
+Set up RubyAI Synchrony on this computer. Use the official source at https://github.com/TheAbsoluteInterface/rubyai-synchrony.
+
+Check my OS, architecture, and build tools. Reuse an existing official checkout without changing my work, or ask where to clone it. Build with `cargo build --release --locked`. Ask before installing system packages or changing PATH. Do not elevate privileges for me.
+
+Ask which local folder should be my Markdown vault and get permission before creating it. Do not inspect, copy, or modify my notes. Verify the built executable with `--version` and `agent schema`. Run `setup --vault PATH --check` and show me the selected vault and settings paths. Ask me to quit RubyAI if it is open. After I confirm, record the vault with `setup --vault PATH`. Do not launch the app unless I ask. Finish with the exact launch command or the blocker.

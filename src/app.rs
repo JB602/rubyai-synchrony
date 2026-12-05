@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     agent,
     markdown::{self, MarkdownAction},
+    platform,
     review::{self, Review},
     theme::{self, Palette, ThemeMode, palette},
     vault::{self, SearchHit, Vault},
@@ -389,7 +390,7 @@ impl RubyApp {
             .last_vault
             .clone()
             .or_else(|| std::env::var_os("RUBY_VAULT").map(PathBuf::from))
-            .unwrap_or_else(default_vault_path);
+            .unwrap_or_else(platform::default_vault_path);
         Self::from_root(root, settings)
     }
 
@@ -471,12 +472,8 @@ impl RubyApp {
     }
 
     fn save_settings(&self) {
-        let path = config_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&self.settings) {
-            let _ = fs::write(path, json);
+        if let Err(error) = platform::write_settings(&platform::settings_path(), &self.settings) {
+            eprintln!("Could not save RubyAI settings: {error}");
         }
     }
 
@@ -1163,39 +1160,10 @@ impl RubyApp {
                         self.run_command(Command::OpenVault);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let maximized =
-                            ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                        if widgets::titlebar_button(
-                            ui,
-                            widgets::Icon::Close,
-                            "Close window",
-                            false,
-                            &p,
-                        )
-                        .clicked()
-                        {
-                            ui.send_viewport_cmd(egui::ViewportCommand::Close);
+                        if crate::CUSTOM_WINDOW_FRAME {
+                            window_controls(ui, &p);
+                            ui.separator();
                         }
-                        let (icon, label) = if maximized {
-                            (widgets::Icon::Restore, "Restore window")
-                        } else {
-                            (widgets::Icon::Maximize, "Maximize window")
-                        };
-                        if widgets::titlebar_button(ui, icon, label, false, &p).clicked() {
-                            ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        }
-                        if widgets::titlebar_button(
-                            ui,
-                            widgets::Icon::Minimize,
-                            "Minimize window",
-                            false,
-                            &p,
-                        )
-                        .clicked()
-                        {
-                            ui.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                        ui.separator();
                         widgets::titlebar_button(
                             ui,
                             widgets::Icon::PanelRight,
@@ -1266,14 +1234,18 @@ impl RubyApp {
                         {
                             self.run_command(Command::QuickSwitcher);
                         }
-                        let (_, drag) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width().max(0.0), 33.0),
-                            egui::Sense::click_and_drag(),
-                        );
-                        if drag.double_clicked_by(egui::PointerButton::Primary) {
-                            ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        } else if drag.drag_started_by(egui::PointerButton::Primary) {
-                            ui.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        if crate::CUSTOM_WINDOW_FRAME {
+                            let (_, drag) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width().max(0.0), 33.0),
+                                egui::Sense::click_and_drag(),
+                            );
+                            if drag.double_clicked_by(egui::PointerButton::Primary) {
+                                let maximized =
+                                    ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                                ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                            } else if drag.drag_started_by(egui::PointerButton::Primary) {
+                                ui.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                            }
                         }
                     });
                 });
@@ -2396,10 +2368,7 @@ impl RubyApp {
         for action in actions {
             match action {
                 MarkdownAction::OpenNote(target) => self.open_note(&target),
-                MarkdownAction::OpenUrl(url) => {
-                    open_external(&url);
-                    self.status = format!("Opened {url} in your browser");
-                }
+                MarkdownAction::OpenUrl(url) => self.open_web_link(&url),
             }
         }
     }
@@ -2687,11 +2656,17 @@ impl RubyApp {
                 self.presenting = false;
                 self.open_note(&target);
             } else if let MarkdownAction::OpenUrl(url) = action {
-                open_external(&url);
+                self.open_web_link(&url);
             }
         }
         if close {
             self.presenting = false;
+        }
+    }
+
+    fn open_web_link(&mut self, url: &str) {
+        if let Err(error) = open::that_detached(url) {
+            self.status = format!("Could not open the browser: {error}");
         }
     }
 
@@ -3162,7 +3137,9 @@ impl RubyApp {
         if std::mem::take(&mut self.copy_context) {
             self.copy_agent_context(&ctx);
         }
-        resize_window_edges(&ctx);
+        if crate::CUSTOM_WINDOW_FRAME {
+            resize_window_edges(&ctx);
+        }
         self.autosave(&ctx);
 
         if let Some(error) = self.vault_error.clone() {
@@ -3273,6 +3250,27 @@ impl eframe::App for RubyApp {
     }
 }
 
+fn window_controls(ui: &mut Ui, p: &Palette) {
+    use egui::ViewportCommand as Command;
+
+    if widgets::titlebar_button(ui, widgets::Icon::Close, "Close window", false, p).clicked() {
+        ui.send_viewport_cmd(Command::Close);
+    }
+    let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+    let (icon, label) = if maximized {
+        (widgets::Icon::Restore, "Restore window")
+    } else {
+        (widgets::Icon::Maximize, "Maximize window")
+    };
+    if widgets::titlebar_button(ui, icon, label, false, p).clicked() {
+        ui.send_viewport_cmd(Command::Maximized(!maximized));
+    }
+    if widgets::titlebar_button(ui, widgets::Icon::Minimize, "Minimize window", false, p).clicked()
+    {
+        ui.send_viewport_cmd(Command::Minimized(true));
+    }
+}
+
 fn resize_window_edges(ctx: &egui::Context) {
     use egui::{CursorIcon, ViewportCommand, viewport::ResizeDirection};
 
@@ -3376,48 +3374,11 @@ fn paint_ruby_print(painter: &egui::Painter, r: egui::Rect, p: &Palette) {
     paint.rect_stroke(r, 0.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
 }
 
-fn default_vault_path() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join("Documents").join("Ruby Vault")
-}
-
-fn config_path() -> PathBuf {
-    let config_home = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".config")
-        });
-    config_home.join(crate::APP_ID).join("settings.json")
-}
-
 fn load_settings() -> Settings {
-    fs::read_to_string(config_path())
+    fs::read_to_string(platform::settings_path())
         .ok()
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
-}
-
-fn open_external(url: &str) {
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
-    }
 }
 
 fn tab_modified(path: &str, vault: Option<&Vault>) -> u64 {

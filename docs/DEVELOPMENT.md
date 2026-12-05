@@ -2,8 +2,8 @@
 
 Run commands from the project directory. The manifest uses Rust 2024,
 `eframe` 0.38 with Glow, Wayland and X11, `image` with PNG/JPEG only,
-`serde`/`serde_json`, `walkdir`, `notify` for desktop file watching, and `libc`
-for local dates on Unix.
+`serde`/`serde_json`, `walkdir`, `notify` for desktop file watching, and
+native platform directories, URL handling, and local dates.
 Use the dependency versions recorded in `Cargo.lock` when building.
 
 ```bash
@@ -35,6 +35,11 @@ long tab titles, editor and reading layouts, the graph, and any changed modal.
 Use a disposable vault for rename, delete, save-failure, or recovery checks.
 Use egui headless events for automated shortcuts. Injecting keys into the live
 desktop can prompt for input permission and deliver them to another window.
+
+The [installation guide](INSTALL.md) covers native toolchains and the
+headless setup command. Desktop CI builds and runs the tests on Linux,
+Windows x64, and both Apple Silicon and Intel macOS. The tests do not
+exercise a physical window manager on those runners.
 
 ## Existing tests
 

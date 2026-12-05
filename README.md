@@ -25,15 +25,19 @@ opened identical copies of a vault with 25,000 notes and 100,000 links.
 
 ## Start
 
-Install a Rust toolchain with edition 2024 support, then:
+**[Install with an agent](https://theabsoluteinterface.github.io/rubyai-synchrony/#install)** · [Plain-text setup prompt](site/install-prompt.txt)
+
+For manual setup, install Git, stable Rust, and the [platform prerequisites](docs/INSTALL.md).
 
 ```sh
 git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
 cd rubyai-synchrony
-cargo run --release
+cargo build --release --locked
 ```
 
-Choose a vault from the title bar. Notes remain Markdown files in your folder.
+Launch `./target/release/ruby-vault` on Linux or macOS, or
+`.\target\release\ruby-vault.exe` in PowerShell. Choose a vault from the title
+bar, or [configure it without opening the app](docs/INSTALL.md#configure-without-launching).
 
 ## Work with agents
 

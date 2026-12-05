@@ -26,6 +26,8 @@ RubyAI Synchrony is an MIT-licensed Rust desktop application. A vault is a local
 - Markdown mirror: https://theabsoluteinterface.github.io/rubyai-synchrony/README.md
 - Repository: https://github.com/TheAbsoluteInterface/rubyai-synchrony
 - Agent guide: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/AGENTS_API.md
+- Installation: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/INSTALL.md
+- Setup prompt: https://theabsoluteinterface.github.io/rubyai-synchrony/install-prompt.txt
 - Support status: https://theabsoluteinterface.github.io/rubyai-synchrony/support.html
 
 ## Support

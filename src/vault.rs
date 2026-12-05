@@ -797,7 +797,7 @@ pub fn unix_now() -> u64 {
 }
 
 pub fn today() -> String {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(date) = local_date() {
         return date;
     }
@@ -819,6 +819,22 @@ fn local_date() -> Option<String> {
         time.tm_year + 1900,
         time.tm_mon + 1,
         time.tm_mday
+    ))
+}
+
+#[cfg(windows)]
+fn local_date() -> Option<String> {
+    use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
+
+    let mut time = std::mem::MaybeUninit::<SYSTEMTIME>::uninit();
+    // GetLocalTime fills the entire structure.
+    let time = unsafe {
+        GetLocalTime(time.as_mut_ptr());
+        time.assume_init()
+    };
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        time.wYear, time.wMonth, time.wDay
     ))
 }
 

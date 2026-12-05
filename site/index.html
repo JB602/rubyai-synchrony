@@ -27,7 +27,7 @@
         <a href="#benchmark">Benchmark</a>
         <a href="#workspace">Workspace</a>
         <a href="#agent-cli">CLI</a>
-        <a href="#workflow">Review</a>
+        <a href="#install">Install</a>
       </nav>
       <a class="lab-repo" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony">GitHub</a>
     </header>
@@ -39,7 +39,7 @@
           <h1 id="lab-title">RubyAI <span>Synchrony</span></h1>
           <p class="lab-lede">A desktop Markdown workspace with a versioned JSON CLI.</p>
           <div class="lab-actions">
-            <a class="lab-button" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony#start">Build from source</a>
+            <a class="lab-button" href="#install">Install RubyAI</a>
             <a class="lab-button lab-button-outline" href="#agent-cli">Agent CLI</a>
           </div>
           <figure class="lab-workspace">
@@ -155,6 +155,40 @@ ruby-vault agent --vault "$VAULT" context "Projects/Release.md"</code></pre>
           </dl>
         </div>
       </section>
+      <section class="lab-band" id="install" tabindex="-1" aria-labelledby="install-title">
+        <div class="lab-shell lab-detail">
+          <div class="lab-section-intro">
+            <p class="lab-kicker">Linux / macOS / Windows</p>
+            <h2 id="install-title">Install RubyAI</h2>
+            <p>Build from source, then choose an existing local folder for your Markdown vault.</p>
+            <h3 class="lab-install-heading">Manual build</h3>
+            <p>Install Git, stable Rust, and your platform's build tools.</p>
+            <pre class="lab-code"><code>git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
+cd rubyai-synchrony
+cargo build --release --locked</code></pre>
+            <ul class="lab-launch">
+              <li><strong>Linux and macOS:</strong> <code>./target/release/ruby-vault</code></li>
+              <li><strong>Windows (PowerShell):</strong> <code>.\target\release\ruby-vault.exe</code></li>
+            </ul>
+            <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/INSTALL.md">Prerequisites and manual configuration</a>
+          </div>
+          <div class="lab-prompt">
+            <div class="lab-prompt-bar">
+              <label for="install-prompt">Setup prompt for a terminal agent</label>
+              <button class="lab-button lab-button-outline" type="button" id="copy-install-prompt" hidden>Copy prompt</button>
+            </div>
+            <textarea id="install-prompt" readonly rows="14" spellcheck="false">Set up RubyAI Synchrony on this computer. Use the official source at https://github.com/TheAbsoluteInterface/rubyai-synchrony.
+
+Check my OS, architecture, and build tools. Reuse an existing official checkout without changing my work, or ask where to clone it. Build with `cargo build --release --locked`. Ask before installing system packages or changing PATH. Do not elevate privileges for me.
+
+Ask which local folder should be my Markdown vault and get permission before creating it. Do not inspect, copy, or modify my notes. Verify the built executable with `--version` and `agent schema`. Run `setup --vault PATH --check` and show me the selected vault and settings paths. Ask me to quit RubyAI if it is open. After I confirm, record the vault with `setup --vault PATH`. Do not launch the app unless I ask. Finish with the exact launch command or the blocker.</textarea>
+            <div class="lab-prompt-footer">
+              <a class="text-link" href="install-prompt.txt">Plain text</a>
+              <span id="install-prompt-status" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="lab-footer">
@@ -179,9 +213,11 @@ ruby-vault agent --vault "$VAULT" context "Projects/Release.md"</code></pre>
           <a href="#agent-cli" title="Agent CLI" aria-label="Agent CLI">04</a>
           <a href="#workflow" title="Proposal review" aria-label="Proposal review">05</a>
           <a href="#integration" title="Integration notes" aria-label="Integration notes">06</a>
+          <a href="#install" title="Installation" aria-label="Installation">07</a>
         </nav>
       </div>
     </aside>
     <script src="scroll-ruler.js"></script>
+    <script src="install-prompt.js"></script>
   </body>
 </html>

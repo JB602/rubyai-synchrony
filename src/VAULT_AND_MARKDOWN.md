@@ -3,9 +3,8 @@
 ## Files and indexing
 
 The runtime chooses `Settings::last_vault`, then `RUBY_VAULT`, then
-`~/Documents/Ruby Vault`. Settings live at
-`$XDG_CONFIG_HOME/ruby-vault/settings.json` when that variable is set,
-or `~/.config/ruby-vault/settings.json` otherwise.
+the platform's Documents folder under `Ruby Vault`. Settings use the
+[platform-specific directory](../docs/INSTALL.md#configure-without-launching).
 
 `Vault::refresh` walks the root, skips dot entries, `node_modules`, and
 `target`, and reads UTF-8 `.md` and `.markdown` files. Entries use
