@@ -25,6 +25,7 @@ pub const PRODUCT_DESCRIPTOR: &str = "Synchrony";
 
 #[derive(Clone, Debug)]
 pub struct Palette {
+    pub ui_scale: f32,
     pub bg: Color32,
     pub panel: Color32,
     pub panel_alt: Color32,
@@ -43,6 +44,7 @@ pub struct Palette {
 impl Palette {
     pub fn dark() -> Self {
         Self {
+            ui_scale: 1.0,
             bg: Color32::from_rgb(22, 24, 26),
             panel: Color32::from_rgb(29, 31, 34),
             panel_alt: Color32::from_rgb(38, 41, 43),
@@ -61,6 +63,7 @@ impl Palette {
 
     pub fn light() -> Self {
         Self {
+            ui_scale: 1.0,
             bg: Color32::from_rgb(249, 250, 249),
             panel: Color32::from_rgb(238, 242, 241),
             panel_alt: Color32::from_rgb(229, 235, 233),
@@ -75,6 +78,10 @@ impl Palette {
             success: Color32::from_rgb(45, 108, 100),
             warning: Color32::from_rgb(131, 84, 29),
         }
+    }
+
+    pub fn ui_size(&self, base: f32) -> f32 {
+        base * self.ui_scale
     }
 }
 
@@ -97,15 +104,17 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn palette(mode: ThemeMode) -> Palette {
-    match mode {
+pub fn palette(mode: ThemeMode, ui_scale: f32) -> Palette {
+    let mut palette = match mode {
         ThemeMode::Dark => Palette::dark(),
         ThemeMode::Light => Palette::light(),
-    }
+    };
+    palette.ui_scale = ui_scale.clamp(0.75, 2.0);
+    palette
 }
 
-pub fn configure(ui: &mut Ui, mode: ThemeMode) {
-    let p = palette(mode);
+pub fn configure(ui: &mut Ui, mode: ThemeMode, ui_scale: f32) {
+    let p = palette(mode, ui_scale);
     let mut style = (**ui.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
@@ -162,20 +171,23 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode) {
     style.text_styles = [
         (
             TextStyle::Heading,
-            FontId::new(26.0, FontFamily::Proportional),
+            FontId::new(p.ui_size(26.0), FontFamily::Proportional),
         ),
-        (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+        (
+            TextStyle::Body,
+            FontId::new(p.ui_size(15.0), FontFamily::Proportional),
+        ),
         (
             TextStyle::Button,
-            FontId::new(14.0, FontFamily::Proportional),
+            FontId::new(p.ui_size(14.0), FontFamily::Proportional),
         ),
         (
             TextStyle::Small,
-            FontId::new(12.0, FontFamily::Proportional),
+            FontId::new(p.ui_size(12.0), FontFamily::Proportional),
         ),
         (
             TextStyle::Monospace,
-            FontId::new(14.0, FontFamily::Monospace),
+            FontId::new(p.ui_size(14.0), FontFamily::Monospace),
         ),
     ]
     .into();

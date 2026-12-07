@@ -189,13 +189,13 @@ fn show_header(
                 ui.label(
                     RichText::new("AGENT / REVIEW")
                         .monospace()
-                        .size(10.5)
+                        .size(p.ui_size(10.5))
                         .strong()
                         .color(p.accent),
                 );
                 ui.label(
                     RichText::new("Proposal inbox")
-                        .size(17.0)
+                        .size(p.ui_size(17.0))
                         .strong()
                         .color(p.text),
                 );
@@ -217,7 +217,7 @@ fn show_header(
                     ui.label(
                         RichText::new(compact_text(status, 180))
                             .monospace()
-                            .size(10.5)
+                            .size(p.ui_size(10.5))
                             .color(p.muted),
                     );
                     ui.add_space(14.0);
@@ -229,7 +229,7 @@ fn show_header(
                 ui.label(
                     RichText::new(format!("{}  {:02}", queue_label, item_count))
                         .monospace()
-                        .size(10.5)
+                        .size(p.ui_size(10.5))
                         .color(p.faint),
                 );
             });
@@ -255,7 +255,7 @@ fn show_queue(
             ui.label(
                 RichText::new("PROPOSALS")
                     .monospace()
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .strong()
                     .color(p.muted),
             );
@@ -263,7 +263,7 @@ fn show_queue(
                 ui.label(
                     RichText::new(format!("{:02}", items.len()))
                         .monospace()
-                        .size(10.5)
+                        .size(p.ui_size(10.5))
                         .color(p.accent),
                 );
             });
@@ -322,7 +322,7 @@ fn show_queue(
                                     egui::Label::new(
                                         RichText::new(compact_text(&item.path, 180))
                                             .monospace()
-                                            .size(11.5)
+                                            .size(p.ui_size(11.5))
                                             .strong()
                                             .color(if selected_now { p.text } else { p.muted }),
                                     )
@@ -338,7 +338,7 @@ fn show_queue(
                                             },
                                             220,
                                         ))
-                                        .size(11.0)
+                                        .size(p.ui_size(11.0))
                                         .color(p.faint),
                                     )
                                     .truncate(),
@@ -351,7 +351,7 @@ fn show_queue(
                                             &item.revision
                                         })
                                         .monospace()
-                                        .size(9.5)
+                                        .size(p.ui_size(9.5))
                                         .color(if selected_now { p.accent } else { p.faint }),
                                     )
                                     .truncate(),
@@ -389,7 +389,7 @@ fn show_detail(
                 ui.label(
                     RichText::new("TARGET")
                         .monospace()
-                        .size(10.0)
+                        .size(p.ui_size(10.0))
                         .strong()
                         .color(p.accent),
                 );
@@ -397,7 +397,7 @@ fn show_detail(
                     egui::Label::new(
                         RichText::new(compact_text(&item.path, 600))
                             .monospace()
-                            .size(12.0)
+                            .size(p.ui_size(12.0))
                             .color(p.text),
                     )
                     .truncate(),
@@ -409,7 +409,7 @@ fn show_detail(
                             egui::Button::new(
                                 RichText::new(label)
                                     .monospace()
-                                    .size(9.5)
+                                    .size(p.ui_size(9.5))
                                     .strong()
                                     .color(if full_open { p.success } else { p.accent }),
                             )
@@ -438,7 +438,7 @@ fn show_detail(
                             format!("REV {}", compact_text(&item.revision, 8))
                         })
                         .monospace()
-                        .size(10.0)
+                        .size(p.ui_size(10.0))
                         .color(p.faint),
                     )
                     .on_hover_text(&item.revision);
@@ -476,7 +476,7 @@ fn show_reason(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
     ui.label(
         RichText::new("REASON")
             .monospace()
-            .size(10.0)
+            .size(p.ui_size(10.0))
             .strong()
             .color(p.muted),
     );
@@ -487,7 +487,7 @@ fn show_reason(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
             } else {
                 &item.reason
             })
-            .size(12.5)
+            .size(p.ui_size(12.5))
             .color(p.text),
         )
         .wrap(),
@@ -545,12 +545,15 @@ fn full_text_column(ui: &mut Ui, title: &str, text: &str, ink: Color32, p: &Pale
                         ui.label(
                             RichText::new(format!("{:>3}", line + 1))
                                 .monospace()
-                                .size(10.0)
+                                .size(p.ui_size(10.0))
                                 .color(p.faint),
                         );
                         ui.add(
                             egui::Label::new(
-                                RichText::new(value).monospace().size(11.0).color(p.text),
+                                RichText::new(value)
+                                    .monospace()
+                                    .size(p.ui_size(11.0))
+                                    .color(p.text),
                             )
                             .extend(),
                         );
@@ -566,7 +569,7 @@ fn show_diff(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
         ui.label(
             RichText::new("CONTENT DELTA")
                 .monospace()
-                .size(10.0)
+                .size(p.ui_size(10.0))
                 .strong()
                 .color(p.muted),
         );
@@ -574,13 +577,13 @@ fn show_diff(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
         ui.label(
             RichText::new("- removed")
                 .monospace()
-                .size(9.5)
+                .size(p.ui_size(9.5))
                 .color(p.accent),
         );
         ui.label(
             RichText::new("+ added")
                 .monospace()
-                .size(9.5)
+                .size(p.ui_size(9.5))
                 .color(p.success),
         );
         if clipped {
@@ -588,7 +591,7 @@ fn show_diff(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
                 ui.label(
                     RichText::new("PREVIEW LIMITED")
                         .monospace()
-                        .size(9.5)
+                        .size(p.ui_size(9.5))
                         .color(p.warning),
                 );
             });
@@ -621,7 +624,7 @@ fn show_diff(ui: &mut Ui, item: &crate::agent::Proposal, p: &Palette) {
                     ui.label(
                         RichText::new("No content in either version")
                             .monospace()
-                            .size(11.0)
+                            .size(p.ui_size(11.0))
                             .color(p.faint),
                     );
                     ui.add_space(22.0);
@@ -783,14 +786,14 @@ fn show_empty(ui: &mut Ui, status: Option<&str>, p: &Palette) {
         ui.label(
             RichText::new("NO PROPOSALS")
                 .monospace()
-                .size(14.0)
+                .size(p.ui_size(14.0))
                 .strong()
                 .color(p.text),
         );
         ui.add(
             egui::Label::new(
                 RichText::new("No proposals are currently waiting for review.")
-                    .size(12.0)
+                    .size(p.ui_size(12.0))
                     .color(p.muted),
             )
             .wrap(),
@@ -800,7 +803,7 @@ fn show_empty(ui: &mut Ui, status: Option<&str>, p: &Palette) {
             ui.label(
                 RichText::new(compact_text(status, 180))
                     .monospace()
-                    .size(10.0)
+                    .size(p.ui_size(10.0))
                     .color(p.faint),
             );
         }
@@ -828,14 +831,14 @@ fn show_footer(
                     "REVIEW QUEUE / HUMAN DECISION"
                 })
                 .monospace()
-                .size(9.5)
+                .size(p.ui_size(9.5))
                 .color(p.faint),
             );
             if let Some(status) = status.filter(|status| !status.trim().is_empty()) {
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(compact_text(status, 160))
-                        .size(10.0)
+                        .size(p.ui_size(10.0))
                         .color(p.faint),
                 );
             }
@@ -849,7 +852,7 @@ fn show_footer(
                             egui::Button::new(
                                 RichText::new("APPLY")
                                     .monospace()
-                                    .size(11.0)
+                                    .size(p.ui_size(11.0))
                                     .strong()
                                     .color(p.bg),
                             )
@@ -873,7 +876,7 @@ fn show_footer(
                             egui::Button::new(
                                 RichText::new("REJECT")
                                     .monospace()
-                                    .size(11.0)
+                                    .size(p.ui_size(11.0))
                                     .strong()
                                     .color(p.accent),
                             )

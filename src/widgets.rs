@@ -475,7 +475,9 @@ pub fn icon_label(ui: &mut Ui, icon: Icon, text: &str, p: &Palette) {
             p.success,
             1.4,
         );
-        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.muted)).truncate());
+        ui.add(
+            egui::Label::new(RichText::new(text).size(p.ui_size(12.0)).color(p.muted)).truncate(),
+        );
     });
 }
 
@@ -1152,7 +1154,7 @@ pub fn brand(ui: &mut Ui, p: &Palette, compact: bool) {
         if compact {
             ui.label(
                 RichText::new(PRODUCT_MARK)
-                    .size(16.0)
+                    .size(p.ui_size(16.0))
                     .strong()
                     .color(p.text),
             );
@@ -1161,14 +1163,14 @@ pub fn brand(ui: &mut Ui, p: &Palette, compact: bool) {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(
                     RichText::new(PRODUCT_MARK)
-                        .size(16.5)
+                        .size(p.ui_size(16.5))
                         .strong()
                         .color(p.text),
                 );
                 ui.label(
                     RichText::new(PRODUCT_DESCRIPTOR)
                         .monospace()
-                        .size(10.0)
+                        .size(p.ui_size(10.0))
                         .color(p.accent),
                 );
             });
@@ -1191,7 +1193,7 @@ pub fn section_label(ui: &mut Ui, text: &str, p: &Palette) {
             egui::Label::new(
                 RichText::new(text.to_uppercase())
                     .monospace()
-                    .size(11.0)
+                    .size(p.ui_size(11.0))
                     .color(p.muted),
             )
             .truncate(),
@@ -1220,8 +1222,16 @@ pub fn empty_state(ui: &mut Ui, icon: Icon, title: &str, detail: &str, p: &Palet
         paint_stipple(ui.painter(), corner, p.success.gamma_multiply(0.72), 8);
         paint_icon(ui.painter(), rect.shrink(size * 0.26), icon, p.accent, 1.65);
         ui.add_space(6.0);
-        ui.add(egui::Label::new(RichText::new(title).size(16.0).strong().color(p.text)).wrap());
-        ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(p.muted)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(title)
+                    .size(p.ui_size(16.0))
+                    .strong()
+                    .color(p.text),
+            )
+            .wrap(),
+        );
+        ui.add(egui::Label::new(RichText::new(detail).size(p.ui_size(12.0)).color(p.muted)).wrap());
     });
 }
 
@@ -1306,7 +1316,7 @@ fn sidebar_row_inner(
         let galley = line_galley(
             &painter,
             label,
-            FontId::proportional(12.5),
+            FontId::proportional(p.ui_size(12.5)),
             label_color,
             label_width,
         );
@@ -1352,14 +1362,18 @@ pub fn divider(ui: &mut Ui, p: &Palette) {
 
 pub fn metadata_grid(ui: &mut Ui, properties: &[(String, String)], p: &Palette) {
     if properties.is_empty() {
-        ui.label(RichText::new("No properties").size(12.0).color(p.faint));
+        ui.label(
+            RichText::new("No properties")
+                .size(p.ui_size(12.0))
+                .color(p.faint),
+        );
         return;
     }
     for (key, value) in properties {
         ui.horizontal(|ui| {
             ui.set_min_width(72.0);
-            ui.label(RichText::new(key).size(12.0).color(p.faint));
-            ui.label(RichText::new(value).size(12.0).color(p.muted));
+            ui.label(RichText::new(key).size(p.ui_size(12.0)).color(p.faint));
+            ui.label(RichText::new(value).size(p.ui_size(12.0)).color(p.muted));
         });
     }
 }
@@ -1398,7 +1412,7 @@ pub fn shortcut_label(ui: &mut Ui, keys: &str, p: &Palette) {
             ui.label(
                 RichText::new(format!(" {key} "))
                     .monospace()
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .color(p.muted)
                     .background_color(p.panel_alt),
             );
