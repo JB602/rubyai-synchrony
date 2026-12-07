@@ -35,6 +35,7 @@ pub enum Icon {
     Star,
     StarFilled,
     Files,
+    Image,
     Inbox,
     Graph,
     Tags,
@@ -169,6 +170,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             line(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
             line(&[(8.0, 13.0), (16.0, 13.0)]);
             line(&[(8.0, 17.0), (14.0, 17.0)]);
+        }
+        Icon::Image => {
+            painter.rect_stroke(
+                Rect::from_min_max(point(3.0, 4.0), point(21.0, 20.0)),
+                CornerRadius::same(2),
+                Stroke::new(width, color),
+                StrokeKind::Inside,
+            );
+            circle(16.5, 8.0, 1.5);
+            line(&[
+                (4.0, 17.0),
+                (9.0, 11.5),
+                (13.0, 15.0),
+                (16.0, 12.0),
+                (20.0, 17.0),
+            ]);
         }
         Icon::Graph => {
             circle(6.0, 6.0, 2.2);

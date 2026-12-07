@@ -109,7 +109,14 @@ impl VaultViewKey {
 struct FileRow {
     path: String,
     depth: usize,
-    folder: bool,
+    kind: FileRowKind,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum FileRowKind {
+    Folder,
+    Note,
+    Image,
 }
 
 type FileTreeCache = (VaultViewKey, BTreeSet<String>, Rc<Vec<FileRow>>);
@@ -119,6 +126,7 @@ fn file_rows(vault: &Vault, expanded: &BTreeSet<String>) -> Vec<FileRow> {
     struct Children<'a> {
         folders: Vec<&'a str>,
         notes: Vec<&'a str>,
+        images: Vec<&'a str>,
     }
 
     fn parent(path: &str) -> &str {
@@ -139,7 +147,7 @@ fn file_rows(vault: &Vault, expanded: &BTreeSet<String>) -> Vec<FileRow> {
             rows.push(FileRow {
                 path: path.to_owned(),
                 depth,
-                folder: true,
+                kind: FileRowKind::Folder,
             });
             if expanded.contains(path) {
                 visit(path, depth + 1, tree, expanded, rows);
@@ -149,7 +157,14 @@ fn file_rows(vault: &Vault, expanded: &BTreeSet<String>) -> Vec<FileRow> {
             rows.push(FileRow {
                 path: path.to_owned(),
                 depth,
-                folder: false,
+                kind: FileRowKind::Note,
+            });
+        }
+        for &path in &children.images {
+            rows.push(FileRow {
+                path: path.to_owned(),
+                depth,
+                kind: FileRowKind::Image,
             });
         }
     }
@@ -161,8 +176,13 @@ fn file_rows(vault: &Vault, expanded: &BTreeSet<String>) -> Vec<FileRow> {
     for note in vault.notes.keys() {
         tree.entry(parent(note)).or_default().notes.push(note);
     }
+    for image in &vault.images {
+        tree.entry(parent(image)).or_default().images.push(image);
+    }
     for children in tree.values_mut() {
         children.folders.sort_unstable();
+        children.notes.sort_unstable();
+        children.images.sort_unstable();
     }
     let mut rows = Vec::new();
     visit("", 0, &tree, expanded, &mut rows);
@@ -1487,7 +1507,7 @@ impl RubyApp {
             .auto_shrink([false, false])
             .show_rows(ui, 25.0, rows.len(), |ui, range| {
                 for row in &rows[range] {
-                    ui.push_id((&row.path, row.folder), |ui| {
+                    ui.push_id((&row.path, row.kind), |ui| {
                         self.file_tree_row(ui, row, active.as_deref(), p);
                     });
                 }
@@ -1496,7 +1516,7 @@ impl RubyApp {
 
     fn file_tree_row(&mut self, ui: &mut Ui, row: &FileRow, active: Option<&str>, p: &Palette) {
         let indent = 4.0 + row.depth as f32 * 14.0;
-        if row.folder {
+        if row.kind == FileRowKind::Folder {
             let folder = &row.path;
             let expanded = self.expanded_folders.contains(folder);
             let label = Path::new(folder)
@@ -1540,7 +1560,7 @@ impl RubyApp {
                     ui.close();
                 }
             });
-        } else {
+        } else if row.kind == FileRowKind::Note {
             let note = &row.path;
             let title = Path::new(note)
                 .file_stem()
@@ -1585,6 +1605,14 @@ impl RubyApp {
                     ui.close();
                 }
             });
+        } else {
+            let image = &row.path;
+            let label = Path::new(image)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(image);
+            widgets::sidebar_row(ui, widgets::Icon::Image, label, false, indent, p)
+                .on_hover_text(image);
         }
     }
 
@@ -3472,7 +3500,7 @@ mod tests {
         assert!(
             collapsed
                 .iter()
-                .any(|row| row.path == "Reports" && row.folder)
+                .any(|row| row.path == "Reports" && row.kind == FileRowKind::Folder)
         );
         assert!(!collapsed.iter().any(|row| row.path.ends_with("Draft.md")));
         let expanded = file_rows(
@@ -3503,6 +3531,27 @@ mod tests {
         assert_eq!(app.active_path().as_deref(), Some("Existing.md"));
         assert_eq!(app.vault.as_ref().unwrap().notes.len(), 1);
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn file_tree_lists_image_assets_under_folders() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("assets")).unwrap();
+        fs::write(
+            root.path().join("assets/ruby.png"),
+            include_bytes!("../assets/ruby.png"),
+        )
+        .unwrap();
+        let vault = Vault::open_existing(root.path().to_owned()).unwrap();
+        let rows = file_rows(&vault, &BTreeSet::from(["assets".to_owned()]));
+
+        assert!(
+            rows.iter()
+                .any(|row| row.path == "assets" && row.kind == FileRowKind::Folder)
+        );
+        assert!(rows.iter().any(|row| {
+            row.path == "assets/ruby.png" && row.depth == 1 && row.kind == FileRowKind::Image
+        }));
     }
 
     fn shortcut(input: &egui::RawInput, key: Key, shift: bool) -> egui::RawInput {
