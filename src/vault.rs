@@ -50,6 +50,7 @@ pub struct Vault {
     pub root: PathBuf,
     pub notes: BTreeMap<String, Note>,
     pub folders: Vec<String>,
+    pub images: Vec<String>,
     pub last_scan: u64,
     name_index: BTreeMap<String, Vec<String>>,
     revision: u64,
@@ -94,6 +95,7 @@ impl Vault {
             root,
             notes: BTreeMap::new(),
             folders: Vec::new(),
+            images: Vec::new(),
             last_scan: 0,
             name_index: BTreeMap::new(),
             revision: 0,
@@ -105,6 +107,7 @@ impl Vault {
     pub fn refresh(&mut self) -> std::io::Result<()> {
         let mut notes = BTreeMap::new();
         let mut folders = BTreeSet::new();
+        let mut images = BTreeSet::new();
         let mut changed = false;
         for entry in WalkDir::new(&self.root)
             .follow_links(false)
@@ -121,13 +124,20 @@ impl Vault {
                 }
                 continue;
             }
-            if !entry.file_type().is_file() || !is_markdown(path) {
+            if !entry.file_type().is_file() {
                 continue;
             }
             let Ok(rel) = path.strip_prefix(&self.root) else {
                 continue;
             };
             let rel = normalize_rel(rel);
+            if is_image(path) {
+                images.insert(rel);
+                continue;
+            }
+            if !is_markdown(path) {
+                continue;
+            }
             let Ok(content) = fs::read_to_string(path) else {
                 continue;
             };
@@ -150,9 +160,12 @@ impl Vault {
         }
         changed |= !self.notes.is_empty();
         let folders: Vec<String> = folders.into_iter().collect();
+        let images: Vec<String> = images.into_iter().collect();
         changed |= self.folders != folders;
+        changed |= self.images != images;
         self.notes = notes;
         self.folders = folders;
+        self.images = images;
         self.last_scan = unix_now();
         if changed {
             self.name_index.clear();
@@ -754,6 +767,12 @@ fn is_markdown(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
 }
 
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"))
+}
+
 fn is_hidden_workspace_entry(path: &Path, root: &Path) -> bool {
     path != root
         && path
@@ -962,6 +981,31 @@ mod tests {
         assert!(folder_revision > deleted_revision);
         vault.refresh().unwrap();
         assert_eq!(vault.revision(), folder_revision);
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn indexes_supported_image_assets_without_treating_them_as_notes() {
+        let path = env::temp_dir().join(format!(
+            "ruby-vault-image-test-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        fs::create_dir_all(path.join("assets")).unwrap();
+        fs::write(
+            path.join("assets/ruby.png"),
+            include_bytes!("../assets/ruby.png"),
+        )
+        .unwrap();
+        fs::write(path.join("assets/ignored.txt"), b"not an image").unwrap();
+        fs::write(path.join("Note.md"), "# Note\n").unwrap();
+
+        let vault = Vault::open_existing(path.clone()).unwrap();
+        assert_eq!(vault.images, vec!["assets/ruby.png"]);
+        assert!(vault.notes.contains_key("Note.md"));
+        assert!(!vault.notes.contains_key("assets/ruby.png"));
+        assert!(vault.folders.contains(&"assets".to_owned()));
+
         let _ = fs::remove_dir_all(path);
     }
 
