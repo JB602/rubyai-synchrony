@@ -578,6 +578,56 @@ impl Vault {
         self.root.join(rel)
     }
 
+    pub fn resolve_image(
+        &self,
+        source: &str,
+        target: &str,
+        vault_relative: bool,
+    ) -> Option<PathBuf> {
+        let (target, rooted) = normalize_image_target(target)?;
+        let target_key = normalize_vault_path(&target);
+        let mut candidates = Vec::new();
+        if vault_relative || rooted {
+            candidates.push(target_key.clone()?);
+        } else {
+            if let Some(parent) = Path::new(source).parent() {
+                let local = normalize_vault_path(&format!("{}/{}", normalize_rel(parent), target));
+                if let Some(local) = local {
+                    candidates.push(local);
+                }
+            }
+            if let Some(target_key) = target_key {
+                candidates.push(target_key);
+            }
+        }
+
+        for candidate in candidates {
+            if let Some(image) = self
+                .images
+                .iter()
+                .find(|image| image.as_str() == candidate || image.eq_ignore_ascii_case(&candidate))
+            {
+                return Some(self.root.join(image));
+            }
+        }
+
+        if target.contains('/') {
+            return None;
+        }
+        let name = Path::new(&target).file_name()?.to_str()?;
+        let matches: Vec<&String> = self
+            .images
+            .iter()
+            .filter(|image| {
+                Path::new(image)
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|value| value.eq_ignore_ascii_case(name))
+            })
+            .collect();
+        (matches.len() == 1).then(|| self.root.join(matches[0]))
+    }
+
     fn bump_revision(&mut self) {
         self.revision = self.revision.saturating_add(1);
     }
@@ -783,6 +833,31 @@ fn is_hidden_workspace_entry(path: &Path, root: &Path) -> bool {
 
 fn decode_uri(target: &str) -> String {
     target.replace("%20", " ")
+}
+
+fn normalize_image_target(target: &str) -> Option<(String, bool)> {
+    let target = decode_uri(target);
+    let target = target.split(['#', '?']).next()?.trim();
+    if target.is_empty() || target.starts_with("data:") || target.contains("://") {
+        return None;
+    }
+    let rooted = target.starts_with('/');
+    Some((target.trim_start_matches('/').replace('\\', "/"), rooted))
+}
+
+fn normalize_vault_path(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    let normalized = path.replace('\\', "/");
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 fn safe_char_boundary(text: &str, mut index: usize) -> usize {
@@ -1005,6 +1080,48 @@ mod tests {
         assert!(vault.notes.contains_key("Note.md"));
         assert!(!vault.notes.contains_key("assets/ruby.png"));
         assert!(vault.folders.contains(&"assets".to_owned()));
+
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn resolves_images_relative_to_notes_and_by_unique_name() {
+        let path = env::temp_dir().join(format!(
+            "ruby-vault-image-resolution-test-{}-{}",
+            std::process::id(),
+            unix_now()
+        ));
+        fs::create_dir_all(path.join("assets")).unwrap();
+        fs::create_dir_all(path.join("Projects")).unwrap();
+        fs::write(
+            path.join("assets/ruby.png"),
+            include_bytes!("../assets/ruby.png"),
+        )
+        .unwrap();
+        fs::write(path.join("Projects/Note.md"), "# Note\n").unwrap();
+
+        let vault = Vault::open_existing(path.clone()).unwrap();
+        assert_eq!(
+            vault.resolve_image("Projects/Note.md", "../assets/ruby.png", false),
+            Some(path.join("assets/ruby.png"))
+        );
+        assert_eq!(
+            vault.resolve_image("Projects/Note.md", "assets/ruby.png", true),
+            Some(path.join("assets/ruby.png"))
+        );
+        assert_eq!(
+            vault.resolve_image("Projects/Note.md", "ruby.png", true),
+            Some(path.join("assets/ruby.png"))
+        );
+        assert_eq!(
+            vault.resolve_image("Projects/Note.md", "/assets/ruby.png", false),
+            Some(path.join("assets/ruby.png"))
+        );
+        assert!(
+            vault
+                .resolve_image("Projects/Note.md", "../../outside.png", false)
+                .is_none()
+        );
 
         let _ = fs::remove_dir_all(path);
     }

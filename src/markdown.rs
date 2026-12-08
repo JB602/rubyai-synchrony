@@ -53,6 +53,7 @@ pub enum BlockKind {
     Image {
         target: String,
         alt: String,
+        vault_relative: bool,
     },
 }
 
@@ -124,10 +125,14 @@ impl Document {
                 continue;
             }
 
-            if let Some((alt, target)) = parse_image(line) {
+            if let Some((alt, target, vault_relative)) = parse_image(line) {
                 doc.embeds.push(target.clone());
                 doc.blocks.push(Block {
-                    kind: BlockKind::Image { target, alt },
+                    kind: BlockKind::Image {
+                        target,
+                        alt,
+                        vault_relative,
+                    },
                 });
                 i += 1;
                 continue;
@@ -443,7 +448,7 @@ pub(crate) fn is_rule(line: &str) -> bool {
             || line.chars().all(|c| c == '_'))
 }
 
-fn parse_image(line: &str) -> Option<(String, String)> {
+fn parse_image(line: &str) -> Option<(String, String, bool)> {
     let line = line.trim();
     if !line.starts_with("![") {
         return None;
@@ -455,13 +460,14 @@ fn parse_image(line: &str) -> Option<(String, String)> {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(target);
-        return Some((alt.to_owned(), target.to_owned()));
+        return Some((alt.to_owned(), target.to_owned(), true));
     }
     let close = line.find("](")?;
     let end = line[close + 2..].find(')')?;
     Some((
         line[2..close].to_owned(),
         line[close + 2..close + 2 + end].to_owned(),
+        false,
     ))
 }
 
@@ -532,7 +538,8 @@ pub fn render(
     ui: &mut egui::Ui,
     source: &str,
     p: &Palette,
-    asset_root: Option<&Path>,
+    vault: Option<&crate::vault::Vault>,
+    source_path: &str,
     reader_font_size: f32,
 ) -> Vec<MarkdownAction> {
     let reader_scale = reader_font_size.clamp(10.0, 32.0) / 16.0;
@@ -731,8 +738,21 @@ pub fn render(
                 ui.separator();
                 ui.add_space(5.0);
             }
-            BlockKind::Image { target, alt } => {
-                if !render_image(ui, asset_root, target, alt, scaled(11.0), p) {
+            BlockKind::Image {
+                target,
+                alt,
+                vault_relative,
+            } => {
+                if !render_image(
+                    ui,
+                    vault,
+                    source_path,
+                    target,
+                    alt,
+                    *vault_relative,
+                    scaled(11.0),
+                    p,
+                ) {
                     egui::Frame::new()
                         .fill(p.panel_alt)
                         .inner_margin(16.0)
@@ -756,15 +776,18 @@ pub fn render(
 
 fn render_image(
     ui: &mut egui::Ui,
-    root: Option<&Path>,
+    vault: Option<&crate::vault::Vault>,
+    source_path: &str,
     target: &str,
     alt: &str,
+    vault_relative: bool,
     alt_size: f32,
     p: &Palette,
 ) -> bool {
-    let Some(root) = root else { return false };
-    let target = target.trim_start_matches("./").replace("%20", " ");
-    let path = root.join(&target);
+    let Some(vault) = vault else { return false };
+    let Some(path) = vault.resolve_image(source_path, target, vault_relative) else {
+        return false;
+    };
     let Ok(metadata) = std::fs::metadata(&path) else {
         return false;
     };
