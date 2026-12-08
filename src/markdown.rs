@@ -533,7 +533,10 @@ pub fn render(
     source: &str,
     p: &Palette,
     asset_root: Option<&Path>,
+    reader_font_size: f32,
 ) -> Vec<MarkdownAction> {
+    let reader_scale = reader_font_size.clamp(10.0, 32.0) / 16.0;
+    let scaled = |base: f32| base * reader_scale;
     let doc = Document::parse(source);
     let mut actions = Vec::new();
     ui.add_space(6.0);
@@ -541,13 +544,13 @@ pub fn render(
     for block in &doc.blocks {
         match &block.kind {
             BlockKind::Heading(level, inlines) => {
-                let size = match level {
+                let size = scaled(match level {
                     1 => 34.0,
                     2 => 26.0,
                     3 => 20.0,
                     4 => 18.0,
                     _ => 16.0,
-                };
+                });
                 ui.add_space(if *level == 1 { 2.0 } else { 12.0 });
                 let start = ui.cursor().left();
                 render_inlines(ui, inlines, p, size, true, &mut actions);
@@ -563,7 +566,7 @@ pub fn render(
                 ui.add_space(8.0);
             }
             BlockKind::Paragraph(inlines) => {
-                render_inlines(ui, inlines, p, 16.0, false, &mut actions);
+                render_inlines(ui, inlines, p, scaled(16.0), false, &mut actions);
                 ui.add_space(8.0);
             }
             BlockKind::Quote(inlines) => {
@@ -572,7 +575,7 @@ pub fn render(
                     .inner_margin(egui::Margin::symmetric(14, 9))
                     .show(ui, |ui| {
                         ui.visuals_mut().override_text_color = Some(p.muted);
-                        render_inlines(ui, inlines, p, 15.0, false, &mut actions);
+                        render_inlines(ui, inlines, p, scaled(15.0), false, &mut actions);
                     });
                 let rect = quote.response.rect;
                 ui.painter().vline(
@@ -592,10 +595,11 @@ pub fn render(
                         ui.label(
                             RichText::new(format!("> {title}"))
                                 .monospace()
+                                .size(scaled(15.0))
                                 .color(p.accent)
                                 .strong(),
                         );
-                        render_inlines(ui, body, p, 15.0, false, &mut actions);
+                        render_inlines(ui, body, p, scaled(15.0), false, &mut actions);
                     });
                 ui.add_space(5.0);
             }
@@ -638,7 +642,7 @@ pub fn render(
                         );
                     }
                     ui.add_space(5.0);
-                    render_inlines(ui, body, p, 15.5, false, &mut actions);
+                    render_inlines(ui, body, p, scaled(15.5), false, &mut actions);
                 });
             }
             BlockKind::Ordered {
@@ -651,9 +655,10 @@ pub fn render(
                     ui.label(
                         RichText::new(format!("{number}."))
                             .color(p.accent)
-                            .monospace(),
+                            .monospace()
+                            .size(scaled(15.5)),
                     );
-                    render_inlines(ui, body, p, 15.5, false, &mut actions);
+                    render_inlines(ui, body, p, scaled(15.5), false, &mut actions);
                 });
             }
             BlockKind::Code { language, source } => {
@@ -674,7 +679,7 @@ pub fn render(
                                     }
                                 ))
                                 .monospace()
-                                .small()
+                                .size(scaled(12.0))
                                 .color(p.faint),
                             );
                             ui.with_layout(
@@ -688,7 +693,10 @@ pub fn render(
                         });
                         ui.add(
                             egui::Label::new(
-                                RichText::new(source).monospace().size(14.0).color(p.text),
+                                RichText::new(source)
+                                    .monospace()
+                                    .size(scaled(14.0))
+                                    .color(p.text),
                             )
                             .selectable(true),
                         );
@@ -701,12 +709,17 @@ pub fn render(
                     .min_col_width(90.0)
                     .show(ui, |ui| {
                         for header in headers {
-                            ui.label(RichText::new(header).strong().color(p.text));
+                            ui.label(
+                                RichText::new(header)
+                                    .strong()
+                                    .size(scaled(15.0))
+                                    .color(p.text),
+                            );
                         }
                         ui.end_row();
                         for row in rows {
                             for cell in row {
-                                ui.label(RichText::new(cell).color(p.muted));
+                                ui.label(RichText::new(cell).size(scaled(15.0)).color(p.muted));
                             }
                             ui.end_row();
                         }
@@ -719,14 +732,18 @@ pub fn render(
                 ui.add_space(5.0);
             }
             BlockKind::Image { target, alt } => {
-                if !render_image(ui, asset_root, target, alt, p) {
+                if !render_image(ui, asset_root, target, alt, scaled(11.0), p) {
                     egui::Frame::new()
                         .fill(p.panel_alt)
                         .inner_margin(16.0)
                         .corner_radius(egui::CornerRadius::same(7))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(format!("Image: {alt}")).color(p.muted));
-                            ui.label(RichText::new(target).small().color(p.faint));
+                            ui.label(
+                                RichText::new(format!("Image: {alt}"))
+                                    .size(scaled(11.0))
+                                    .color(p.muted),
+                            );
+                            ui.label(RichText::new(target).size(scaled(11.0)).color(p.faint));
                         });
                 }
                 ui.add_space(7.0);
@@ -742,6 +759,7 @@ fn render_image(
     root: Option<&Path>,
     target: &str,
     alt: &str,
+    alt_size: f32,
     p: &Palette,
 ) -> bool {
     let Some(root) = root else { return false };
@@ -790,7 +808,7 @@ fn render_image(
             .alt_text(alt),
     );
     if !alt.is_empty() && alt != target {
-        ui.label(RichText::new(alt).size(11.0).color(p.faint));
+        ui.label(RichText::new(alt).size(alt_size).color(p.faint));
     }
     true
 }

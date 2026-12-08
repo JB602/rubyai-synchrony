@@ -35,6 +35,9 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub line_numbers: bool,
     pub readable_width: bool,
+    pub editor_font_size: f32,
+    pub reader_font_size: f32,
+    pub ui_scale: f32,
     pub last_vault: Option<PathBuf>,
     pub bookmarks: Vec<String>,
 }
@@ -50,6 +53,9 @@ impl Default for Settings {
             close_to_tray: true,
             line_numbers: true,
             readable_width: true,
+            editor_font_size: 14.0,
+            reader_font_size: 16.0,
+            ui_scale: 1.0,
             last_vault: None,
             bookmarks: Vec::new(),
         }
@@ -1140,7 +1146,7 @@ impl RubyApp {
     }
 
     fn titlebar(&mut self, root: &mut Ui, backlinks: usize) {
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         egui::Panel::top("titlebar")
             .exact_size(53.0)
             .frame(
@@ -1291,7 +1297,7 @@ impl RubyApp {
                                 egui::Label::new(
                                     RichText::new(&self.status)
                                         .monospace()
-                                        .size(11.0)
+                                        .size(p.ui_size(11.0))
                                         .color(p.muted),
                                 )
                                 .truncate(),
@@ -1310,27 +1316,27 @@ impl RubyApp {
                                     format!("{words} words / {chars} chars")
                                 })
                                 .monospace()
-                                .size(10.5)
+                                .size(p.ui_size(10.5))
                                 .color(p.faint),
                             );
                             ui.label(
                                 RichText::new(format!("{backlinks} backlinks"))
                                     .monospace()
-                                    .size(10.5)
+                                    .size(p.ui_size(10.5))
                                     .color(p.faint),
                             );
                             if tab.dirty() {
                                 ui.label(
                                     RichText::new("* Unsaved")
                                         .monospace()
-                                        .size(10.5)
+                                        .size(p.ui_size(10.5))
                                         .color(p.accent),
                                 );
                             } else {
                                 ui.label(
                                     RichText::new("Saved")
                                         .monospace()
-                                        .size(10.5)
+                                        .size(p.ui_size(10.5))
                                         .color(p.success),
                                 );
                             }
@@ -1341,7 +1347,7 @@ impl RubyApp {
                                     ViewMode::Split => "Split",
                                 })
                                 .monospace()
-                                .size(10.5)
+                                .size(p.ui_size(10.5))
                                 .color(p.faint),
                             );
                         }
@@ -1351,7 +1357,7 @@ impl RubyApp {
     }
 
     fn navigation_rail(&mut self, root: &mut Ui) {
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         egui::Panel::left("navigation-rail")
             .exact_size(47.0)
             .resizable(false)
@@ -1426,7 +1432,7 @@ impl RubyApp {
         if !self.settings.left_sidebar {
             return;
         }
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         let width = (root.ctx().content_rect().width() * 0.16).clamp(177.0, 238.0);
         egui::Panel::left("left-sidebar")
             .exact_size(width)
@@ -1456,7 +1462,7 @@ impl RubyApp {
             ui.label(
                 RichText::new("FILES")
                     .monospace()
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .strong()
                     .color(p.faint),
             );
@@ -1645,7 +1651,7 @@ impl RubyApp {
             if ui
                 .checkbox(
                     &mut self.search_content,
-                    RichText::new("Content").size(11.5),
+                    RichText::new("Content").size(p.ui_size(11.5)),
                 )
                 .changed()
             {
@@ -1655,7 +1661,7 @@ impl RubyApp {
             }
             ui.label(
                 RichText::new(format!("{} results", self.search_results.len()))
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .color(p.faint),
             );
         });
@@ -1751,7 +1757,9 @@ impl RubyApp {
                                 p,
                             );
                             if neighbors.is_empty() {
-                                ui.label(RichText::new("None").size(12.0).color(p.faint));
+                                ui.label(
+                                    RichText::new("None").size(p.ui_size(12.0)).color(p.faint),
+                                );
                             }
                             for neighbor in neighbors {
                                 if widgets::sidebar_row(ui, icon, &neighbor.title, false, 0.0, p)
@@ -1786,14 +1794,14 @@ impl RubyApp {
             ui.label(
                 RichText::new("TAGS")
                     .monospace()
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .strong()
                     .color(p.faint),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(tags.len().to_string())
-                        .size(10.5)
+                        .size(p.ui_size(10.5))
                         .color(p.faint),
                 );
             });
@@ -1859,7 +1867,7 @@ impl RubyApp {
             ui.label(
                 RichText::new("BOOKMARKS")
                     .monospace()
-                    .size(10.5)
+                    .size(p.ui_size(10.5))
                     .strong()
                     .color(p.faint),
             );
@@ -1964,7 +1972,7 @@ impl RubyApp {
             return;
         }
         let context = self.cached_note_context().unwrap_or_default();
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         let width = (root.ctx().content_rect().width() * 0.19).clamp(210.0, 275.0);
         egui::Panel::right("right-sidebar")
             .exact_size(width)
@@ -1998,7 +2006,7 @@ impl RubyApp {
                     ui.label(
                         RichText::new("NOTE CONTEXT")
                             .monospace()
-                            .size(10.5)
+                            .size(p.ui_size(10.5))
                             .strong()
                             .color(p.faint),
                     );
@@ -2033,17 +2041,21 @@ impl RubyApp {
 
                         widgets::section_label(ui, "Outline", &p);
                         if doc.headings.is_empty() {
-                            ui.label(RichText::new("No headings").size(11.5).color(p.faint));
+                            ui.label(
+                                RichText::new("No headings")
+                                    .size(p.ui_size(11.5))
+                                    .color(p.faint),
+                            );
                         }
                         for (level, heading) in &doc.headings {
                             ui.horizontal(|ui| {
                                 ui.add_space((*level as f32 - 1.0) * 10.0);
-                                ui.label(RichText::new("§").size(10.5).color(p.accent));
-                                ui.label(RichText::new(heading).size(12.0).color(if *level == 1 {
-                                    p.text
-                                } else {
-                                    p.muted
-                                }));
+                                ui.label(RichText::new("§").size(p.ui_size(10.5)).color(p.accent));
+                                ui.label(
+                                    RichText::new(heading)
+                                        .size(p.ui_size(12.0))
+                                        .color(if *level == 1 { p.text } else { p.muted }),
+                                );
                             });
                         }
                         ui.add_space(8.0);
@@ -2056,7 +2068,7 @@ impl RubyApp {
                         if backlink_paths.is_empty() {
                             ui.label(
                                 RichText::new("No notes link here yet")
-                                    .size(11.5)
+                                    .size(p.ui_size(11.5))
                                     .color(p.faint),
                             );
                         }
@@ -2105,7 +2117,7 @@ impl RubyApp {
                         if mention_data.is_empty() {
                             ui.label(
                                 RichText::new("No unlinked mentions")
-                                    .size(11.5)
+                                    .size(p.ui_size(11.5))
                                     .color(p.faint),
                             );
                         }
@@ -2130,7 +2142,7 @@ impl RubyApp {
                                 buffer.split_whitespace().count(),
                                 buffer.chars().count()
                             ))
-                            .size(11.5)
+                            .size(p.ui_size(11.5))
                             .color(p.muted),
                         );
                         ui.label(
@@ -2139,7 +2151,7 @@ impl RubyApp {
                                 title,
                                 widgets::relative_time(tab_modified(&path, self.vault.as_ref()))
                             ))
-                            .size(10.5)
+                            .size(p.ui_size(10.5))
                             .color(p.faint),
                         );
                         ui.add_space(20.0);
@@ -2148,7 +2160,7 @@ impl RubyApp {
     }
 
     fn central_panel(&mut self, root: &mut Ui, graph: Option<&vault::GraphData>) {
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         egui::CentralPanel::default_margins()
             .frame(egui::Frame::new().fill(p.bg).inner_margin(Margin::ZERO))
             .show(root, |ui| {
@@ -2262,14 +2274,20 @@ impl RubyApp {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(folder).size(11.0).monospace().color(p.muted),
+                                    RichText::new(folder)
+                                        .size(p.ui_size(11.0))
+                                        .monospace()
+                                        .color(p.muted),
                                 )
                                 .truncate(),
                             )
                             .on_hover_text(&path);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&title).size(22.0).strong().color(p.text),
+                                    RichText::new(&title)
+                                        .size(p.ui_size(22.0))
+                                        .strong()
+                                        .color(p.text),
                                 )
                                 .truncate(),
                             )
@@ -2355,6 +2373,7 @@ impl RubyApp {
             &mut tab.buffer,
             self.settings.readable_width,
             self.settings.line_numbers,
+            self.settings.editor_font_size,
             jump,
         ) {
             self.status = format!("Jumped to line {line}");
@@ -2389,6 +2408,7 @@ impl RubyApp {
                             &source,
                             p,
                             self.vault.as_ref().map(|vault| vault.root.as_path()),
+                            self.settings.reader_font_size,
                         );
                     });
                 });
@@ -2410,7 +2430,7 @@ impl RubyApp {
                 ui.label(
                     RichText::new("No note open")
                         .monospace()
-                        .size(18.0)
+                        .size(p.ui_size(18.0))
                         .strong()
                         .color(p.text),
                 );
@@ -2447,7 +2467,7 @@ impl RubyApp {
                     ui.label(
                         RichText::new("RECENT NOTES")
                             .monospace()
-                            .size(10.5)
+                            .size(p.ui_size(10.5))
                             .strong()
                             .color(p.faint),
                     );
@@ -2471,7 +2491,7 @@ impl RubyApp {
                 ui.label(
                     RichText::new("Graph view")
                         .monospace()
-                        .size(19.0)
+                        .size(p.ui_size(19.0))
                         .strong()
                         .color(p.text),
                 );
@@ -2519,7 +2539,7 @@ impl RubyApp {
     }
 
     fn overlays(&mut self, ctx: &egui::Context) {
-        let p = palette(self.settings.theme);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         self.command_palette_window(ctx, &p);
         self.quick_switcher_window(ctx, &p);
         self.dialog_window(ctx, &p);
@@ -2652,7 +2672,13 @@ impl RubyApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_height(520.0);
-                        actions = markdown::render(ui, &source, p, asset_root.as_deref());
+                        actions = markdown::render(
+                            ui,
+                            &source,
+                            p,
+                            asset_root.as_deref(),
+                            self.settings.reader_font_size,
+                        );
                     });
                 ui.horizontal(|ui| {
                     if widgets::small_icon_button(ui, widgets::Icon::ArrowLeft, "Previous slide", p)
@@ -2668,7 +2694,7 @@ impl RubyApp {
                     }
                     ui.label(
                         RichText::new(format!("{} / {}", self.slide_index + 1, slides.len()))
-                            .size(11.5)
+                            .size(p.ui_size(11.5))
                             .color(p.faint),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2878,7 +2904,7 @@ impl RubyApp {
                 match &mut dialog {
                     Dialog::CreateNote { parent, name, template } => {
                         if !parent.is_empty() {
-                            ui.label(RichText::new(format!("In {parent}/")).size(11.0).color(p.faint));
+                            ui.label(RichText::new(format!("In {parent}/")).size(p.ui_size(11.0)).color(p.faint));
                         }
                         let response = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY).hint_text("Note name"));
                         response.request_focus();
@@ -2886,7 +2912,7 @@ impl RubyApp {
                     }
                     Dialog::CreateFolder { parent, name } => {
                         if !parent.is_empty() {
-                            ui.label(RichText::new(format!("In {parent}/")).size(11.0).color(p.faint));
+                        ui.label(RichText::new(format!("In {parent}/")).size(p.ui_size(11.0)).color(p.faint));
                         }
                         let response = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY).hint_text("Folder name"));
                         response.request_focus();
@@ -2896,11 +2922,11 @@ impl RubyApp {
                         response.request_focus();
                     }
                     Dialog::ConfirmDelete { path, folder } => {
-                        ui.label(RichText::new(format!("{path}\n\nIt can be recovered from .ruby/trash.", )).size(13.0).color(p.muted));
-                        ui.label(RichText::new(if *folder { "The folder and its notes will move together." } else { "The note will be moved, not permanently erased." }).size(11.0).color(p.faint));
+                        ui.label(RichText::new(format!("{path}\n\nIt can be recovered from .ruby/trash.", )).size(p.ui_size(13.0)).color(p.muted));
+                        ui.label(RichText::new(if *folder { "The folder and its notes will move together." } else { "The note will be moved, not permanently erased." }).size(p.ui_size(11.0)).color(p.faint));
                     }
                     Dialog::OpenVault { path } => {
-                        ui.label(RichText::new("Enter the folder path of an existing Markdown vault, or a new folder to create.").size(12.0).color(p.muted));
+                        ui.label(RichText::new("Enter the folder path of an existing Markdown vault, or a new folder to create.").size(p.ui_size(12.0)).color(p.muted));
                         let response = ui.add(TextEdit::singleline(path).desired_width(f32::INFINITY).hint_text("/home/you/Documents/My Vault"));
                         response.request_focus();
                         let current = PathBuf::from(path.as_str());
@@ -2921,7 +2947,7 @@ impl RubyApp {
                                         *path = parent.to_string_lossy().into_owned();
                                     }
                                 }
-                                ui.label(RichText::new(current.to_string_lossy()).size(10.5).color(p.faint));
+                                ui.label(RichText::new(current.to_string_lossy()).size(p.ui_size(10.5)).color(p.faint));
                             });
                             let mut directories: Vec<PathBuf> = fs::read_dir(&current)
                                 .into_iter()
@@ -3053,6 +3079,32 @@ impl RubyApp {
                     changed |= ui
                         .checkbox(&mut self.settings.readable_width, "Use readable line width")
                         .changed();
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Typography", p);
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.editor_font_size, 10.0..=32.0)
+                                .step_by(1.0)
+                                .suffix(" pt")
+                                .text("Editor font size"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.reader_font_size, 10.0..=32.0)
+                                .step_by(1.0)
+                                .suffix(" pt")
+                                .text("Reader font size"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
+                                .step_by(0.05)
+                                .suffix("×")
+                                .text("UI font scale"),
+                        )
+                        .changed();
                     #[cfg(target_os = "linux")]
                     {
                         ui.add_space(8.0);
@@ -3072,12 +3124,16 @@ impl RubyApp {
                     ui.add_space(8.0);
                     widgets::section_label(ui, "Storage", p);
                     if let Some(vault) = &self.vault {
-                        ui.label(RichText::new("Vault location").size(11.5).color(p.faint));
+                        ui.label(
+                            RichText::new("Vault location")
+                                .size(p.ui_size(11.5))
+                                .color(p.faint),
+                        );
                         ui.add(
                             egui::Label::new(
                                 RichText::new(vault.root.to_string_lossy())
                                     .monospace()
-                                    .size(11.5)
+                                    .size(p.ui_size(11.5))
                                     .color(p.muted),
                             )
                             .selectable(true),
@@ -3088,7 +3144,7 @@ impl RubyApp {
                                 vault.notes.len(),
                                 vault.folders.len()
                             ))
-                            .size(11.0)
+                            .size(p.ui_size(11.0))
                             .color(p.faint),
                         );
                     }
@@ -3123,7 +3179,7 @@ impl RubyApp {
                         ("Ctrl+S", "Save"),
                     ] {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(action).size(11.5).color(p.muted));
+                            ui.label(RichText::new(action).size(p.ui_size(11.5)).color(p.muted));
                             widgets::shortcut_label(ui, keys, p);
                         });
                     }
@@ -3133,7 +3189,7 @@ impl RubyApp {
                             "{} 0.1 · Native Rust · Offline",
                             theme::PRODUCT_NAME
                         ))
-                        .size(10.5)
+                        .size(p.ui_size(10.5))
                         .color(p.faint),
                     );
                 });
@@ -3147,7 +3203,7 @@ impl RubyApp {
     }
 
     fn draw(&mut self, root: &mut Ui) {
-        theme::configure(root, self.settings.theme);
+        theme::configure(root, self.settings.theme, self.settings.ui_scale);
         let ctx = root.ctx().clone();
         if self.save_error.is_none() {
             self.process_shortcuts(&ctx);
@@ -3171,7 +3227,7 @@ impl RubyApp {
         self.autosave(&ctx);
 
         if let Some(error) = self.vault_error.clone() {
-            let error_palette = palette(self.settings.theme);
+            let error_palette = palette(self.settings.theme, self.settings.ui_scale);
             egui::Window::new("Vault error")
                 .collapsible(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -3191,7 +3247,7 @@ impl RubyApp {
                 });
         }
         if let Some(error) = &self.save_error {
-            let p = palette(self.settings.theme);
+            let p = palette(self.settings.theme, self.settings.ui_scale);
             let response = egui::Modal::new(egui::Id::unique("save-error"))
                 .frame(window_frame(&p, 16))
                 .show(&ctx, |ui| {

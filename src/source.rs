@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Margin, Rect, ScrollArea, Shape, Stroke, TextEdit,
-    TextStyle, Ui, pos2,
+    self, Align, Align2, Color32, FontId, Margin, Rect, ScrollArea, Shape, Stroke, TextEdit, Ui,
+    pos2,
     text::{CCursor, CCursorRange, LayoutJob, TextFormat},
     vec2,
 };
@@ -14,8 +14,10 @@ pub fn show(
     buffer: &mut String,
     readable: bool,
     numbered: bool,
+    font_size: f32,
     jump: Option<usize>,
 ) -> Option<usize> {
+    let font_size = font_size.clamp(10.0, 32.0);
     let mut landed = None;
     ScrollArea::vertical()
         .id_salt(("editor", path))
@@ -43,14 +45,14 @@ pub fn show(
                 let padding = if numbered { 12.0 } else { 0.0 };
                 ui.add_space(padding);
                 let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, wrap| {
-                    ui.fonts_mut(|f| f.layout_job(highlight(text.as_str(), wrap, p)))
+                    ui.fonts_mut(|f| f.layout_job(highlight(text.as_str(), wrap, p, font_size)))
                 };
                 let painter = ui.painter().clone();
                 let active_ink = painter.add(Shape::Noop);
                 let editor_id = ui.make_persistent_id(("source", path));
                 let editor = TextEdit::multiline(buffer)
                     .id(editor_id)
-                    .font(TextStyle::Monospace)
+                    .font(FontId::monospace(font_size))
                     .desired_width((column - gutter - padding).max(1.0))
                     .desired_rows(18)
                     .frame(egui::Frame::NONE)
@@ -117,7 +119,7 @@ pub fn show(
                                 pos2(x - 9.0, top + row.size.y * 0.5),
                                 Align2::RIGHT_CENTER,
                                 line.to_string(),
-                                FontId::monospace(11.0),
+                                FontId::monospace((font_size * 0.78).max(8.0)),
                                 if active_line == Some(line) {
                                     p.accent
                                 } else {
@@ -145,10 +147,11 @@ fn line_start(text: &str, line: usize) -> usize {
     text.chars().count()
 }
 
-fn highlight(text: &str, wrap: f32, p: &Palette) -> LayoutJob {
+fn highlight(text: &str, wrap: f32, p: &Palette, font_size: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
-    job.first_row_min_height = 22.0;
+    let line_height = (font_size * 1.55).max(16.0);
+    job.first_row_min_height = line_height;
     let frontmatter = text.len() - markdown::strip_frontmatter(text).len();
     let mut fence = None;
     let mut offset = 0;
@@ -162,21 +165,26 @@ fn highlight(text: &str, wrap: f32, p: &Palette) -> LayoutJob {
             if closing {
                 fence = None;
             }
-            append(&mut job, raw, if closing { p.accent } else { p.success });
+            append(
+                &mut job,
+                raw,
+                if closing { p.accent } else { p.success },
+                font_size,
+            );
         } else if offset < frontmatter {
             if line.trim_end() == "---" {
-                append(&mut job, raw, p.accent);
+                append(&mut job, raw, p.accent, font_size);
             } else if let Some(colon) = raw.find(':') {
-                append(&mut job, &raw[..=colon], p.success);
-                append(&mut job, &raw[colon + 1..], p.muted);
+                append(&mut job, &raw[..=colon], p.success, font_size);
+                append(&mut job, &raw[colon + 1..], p.muted, font_size);
             } else {
-                append(&mut job, raw, p.muted);
+                append(&mut job, raw, p.muted, font_size);
             }
         } else if let Some(mark) = marker {
             fence = Some(mark);
-            append(&mut job, raw, p.accent);
+            append(&mut job, raw, p.accent, font_size);
         } else if markdown::parse_heading(line).is_some() || markdown::is_rule(line.trim_end()) {
-            append(&mut job, raw, p.accent);
+            append(&mut job, raw, p.accent, font_size);
         } else {
             let marker = if line.starts_with("> ") {
                 Some(("> ", p.success))
@@ -188,10 +196,10 @@ fn highlight(text: &str, wrap: f32, p: &Palette) -> LayoutJob {
             };
             if let Some((mark, color)) = marker {
                 let end = raw.len() - line.len() + mark.len();
-                append(&mut job, &raw[..end], color);
-                inline(&mut job, &raw[end..], p);
+                append(&mut job, &raw[..end], color, font_size);
+                inline(&mut job, &raw[end..], p, font_size);
             } else {
-                inline(&mut job, raw, p);
+                inline(&mut job, raw, p, font_size);
             }
         }
         offset += raw.len();
@@ -199,14 +207,14 @@ fn highlight(text: &str, wrap: f32, p: &Palette) -> LayoutJob {
     job
 }
 
-fn append(job: &mut LayoutJob, part: &str, color: Color32) {
+fn append(job: &mut LayoutJob, part: &str, color: Color32, font_size: f32) {
     if !part.is_empty() {
         job.append(
             part,
             0.0,
             TextFormat {
-                font_id: FontId::monospace(14.0),
-                line_height: Some(22.0),
+                font_id: FontId::monospace(font_size),
+                line_height: Some((font_size * 1.55).max(16.0)),
                 color,
                 ..Default::default()
             },
@@ -214,10 +222,10 @@ fn append(job: &mut LayoutJob, part: &str, color: Color32) {
     }
 }
 
-fn inline(job: &mut LayoutJob, text: &str, p: &Palette) {
+fn inline(job: &mut LayoutJob, text: &str, p: &Palette, font_size: f32) {
     let mut rest = text;
     while let Some(i) = rest.find(['[', '`', '#']) {
-        append(job, &rest[..i], p.text);
+        append(job, &rest[..i], p.text, font_size);
         rest = &rest[i..];
         let span = if let Some(link) = rest.strip_prefix("[[") {
             link.find("]]").map(|i| (i + 4, p.success))
@@ -236,10 +244,10 @@ fn inline(job: &mut LayoutJob, text: &str, p: &Palette) {
             (end > 1).then_some((end, p.success))
         };
         let (end, color) = span.unwrap_or((1, p.text));
-        append(job, &rest[..end], color);
+        append(job, &rest[..end], color, font_size);
         rest = &rest[end..];
     }
-    append(job, rest, p.text);
+    append(job, rest, p.text, font_size);
 }
 
 #[cfg(test)]
@@ -250,7 +258,7 @@ mod tests {
     fn highlighting_keeps_each_byte_and_respects_code_fences() {
         let p = Palette::dark();
         let text = "---\ntitle: Crème\n---\n# Heading\n[外](note) [[Été]] `λ` #tag\n~~~rust\n[[not a link]]\n~~~\n";
-        let job = highlight(text, 160.0, &p);
+        let job = highlight(text, 160.0, &p, 14.0);
         assert_eq!(job.text, text);
         for (word, expected) in [
             ("[外](note)", p.success),
