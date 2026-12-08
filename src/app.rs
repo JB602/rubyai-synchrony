@@ -2407,7 +2407,8 @@ impl RubyApp {
                             ui,
                             &source,
                             p,
-                            self.vault.as_ref().map(|vault| vault.root.as_path()),
+                            self.vault.as_ref(),
+                            &source_path,
                             self.settings.reader_font_size,
                         );
                     });
@@ -2650,13 +2651,15 @@ impl RubyApp {
         if !self.presenting {
             return;
         }
-        let Some(buffer) = self.active().map(|tab| tab.buffer.clone()) else {
+        let Some((buffer, source_path)) = self
+            .active()
+            .map(|tab| (tab.buffer.clone(), tab.path.clone()))
+        else {
             self.presenting = false;
             return;
         };
         let slides = markdown::slides(&buffer);
         self.slide_index = self.slide_index.min(slides.len().saturating_sub(1));
-        let asset_root = self.vault.as_ref().map(|vault| vault.root.clone());
         let source = slides.get(self.slide_index).cloned().unwrap_or_default();
         let mut close = false;
         let mut actions = Vec::new();
@@ -2676,7 +2679,8 @@ impl RubyApp {
                             ui,
                             &source,
                             p,
-                            asset_root.as_deref(),
+                            self.vault.as_ref(),
+                            &source_path,
                             self.settings.reader_font_size,
                         );
                     });
