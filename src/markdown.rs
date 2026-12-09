@@ -1,4 +1,9 @@
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 use eframe::egui::{self, RichText, Stroke};
 
@@ -7,13 +12,28 @@ use crate::theme::Palette;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
     Text(String),
+    Image {
+        alt: String,
+        target: String,
+    },
+    LinkedImage {
+        alt: String,
+        image: String,
+        target: String,
+    },
     Strong(String),
     Emphasis(String),
     Strike(String),
     Highlight(String),
     Code(String),
-    Link { label: String, target: String },
-    WikiLink { label: String, target: String },
+    Link {
+        label: String,
+        target: String,
+    },
+    WikiLink {
+        label: String,
+        target: String,
+    },
     Tag(String),
 }
 
@@ -325,6 +345,28 @@ pub fn parse_inlines(source: &str) -> Vec<Inline> {
 
     while i < chars.len() {
         let rest: String = chars[i..].iter().collect();
+        if rest.starts_with("[![") {
+            if let Some(image_close) = rest.find("](") {
+                let image_start = image_close + 2;
+                if let Some(image_end) = rest[image_start..].find(')') {
+                    let image_end = image_start + image_end;
+                    if rest[image_end + 1..].starts_with("](") {
+                        let target_start = image_end + 3;
+                        if let Some(target_end) = rest[target_start..].find(')') {
+                            let target_end = target_start + target_end;
+                            flush(&mut out, &mut text);
+                            out.push(Inline::LinkedImage {
+                                alt: rest[3..image_close].to_owned(),
+                                image: rest[image_start..image_end].to_owned(),
+                                target: rest[target_start..target_end].to_owned(),
+                            });
+                            i += rest[..target_end + 1].chars().count();
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         if rest.starts_with("[[") {
             if let Some(end) = rest.find("]]") {
                 let inner = &rest[2..end];
@@ -338,14 +380,30 @@ pub fn parse_inlines(source: &str) -> Vec<Inline> {
                 continue;
             }
         }
+        if rest.starts_with("http://") || rest.starts_with("https://") {
+            let end = rest
+                .char_indices()
+                .find(|(_, c)| c.is_whitespace())
+                .map_or(rest.len(), |(index, _)| index);
+            let target = rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
+            if !target.is_empty() {
+                flush(&mut out, &mut text);
+                out.push(Inline::Link {
+                    label: target.to_owned(),
+                    target: target.to_owned(),
+                });
+                i += target.chars().count();
+                continue;
+            }
+        }
         if rest.starts_with("![") {
             if let Some(close) = rest.find("](") {
                 if let Some(end) = rest[close + 2..].find(')') {
                     let alt = &rest[2..close];
                     let target = &rest[close + 2..close + 2 + end];
                     flush(&mut out, &mut text);
-                    out.push(Inline::Link {
-                        label: format!("Image: {alt}"),
+                    out.push(Inline::Image {
+                        alt: alt.to_owned(),
                         target: target.to_owned(),
                     });
                     i += rest[..close + 2 + end + 1].chars().count();
@@ -522,12 +580,14 @@ pub fn plain_text(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Text(v)
+            | Inline::Image { alt: v, .. }
             | Inline::Strong(v)
             | Inline::Emphasis(v)
             | Inline::Strike(v)
             | Inline::Highlight(v)
             | Inline::Code(v)
             | Inline::Tag(v) => text.push_str(v),
+            Inline::LinkedImage { alt, .. } => text.push_str(alt),
             Inline::Link { label, .. } | Inline::WikiLink { label, .. } => text.push_str(label),
         }
     }
@@ -548,7 +608,7 @@ pub fn render(
     let mut actions = Vec::new();
     ui.add_space(6.0);
 
-    for block in &doc.blocks {
+    for (block_index, block) in doc.blocks.iter().enumerate() {
         match &block.kind {
             BlockKind::Heading(level, inlines) => {
                 let size = scaled(match level {
@@ -560,7 +620,17 @@ pub fn render(
                 });
                 ui.add_space(if *level == 1 { 2.0 } else { 12.0 });
                 let start = ui.cursor().left();
-                render_inlines(ui, inlines, p, size, true, &mut actions);
+                render_inlines(
+                    ui,
+                    inlines,
+                    p,
+                    size,
+                    true,
+                    vault,
+                    source_path,
+                    block_index,
+                    &mut actions,
+                );
                 if *level <= 2 {
                     let y = ui.cursor().top() - 4.0;
                     let width = ui.available_width();
@@ -573,7 +643,17 @@ pub fn render(
                 ui.add_space(8.0);
             }
             BlockKind::Paragraph(inlines) => {
-                render_inlines(ui, inlines, p, scaled(16.0), false, &mut actions);
+                render_inlines(
+                    ui,
+                    inlines,
+                    p,
+                    scaled(16.0),
+                    false,
+                    vault,
+                    source_path,
+                    block_index,
+                    &mut actions,
+                );
                 ui.add_space(8.0);
             }
             BlockKind::Quote(inlines) => {
@@ -582,7 +662,17 @@ pub fn render(
                     .inner_margin(egui::Margin::symmetric(14, 9))
                     .show(ui, |ui| {
                         ui.visuals_mut().override_text_color = Some(p.muted);
-                        render_inlines(ui, inlines, p, scaled(15.0), false, &mut actions);
+                        render_inlines(
+                            ui,
+                            inlines,
+                            p,
+                            scaled(15.0),
+                            false,
+                            vault,
+                            source_path,
+                            block_index,
+                            &mut actions,
+                        );
                     });
                 let rect = quote.response.rect;
                 ui.painter().vline(
@@ -606,7 +696,17 @@ pub fn render(
                                 .color(p.accent)
                                 .strong(),
                         );
-                        render_inlines(ui, body, p, scaled(15.0), false, &mut actions);
+                        render_inlines(
+                            ui,
+                            body,
+                            p,
+                            scaled(15.0),
+                            false,
+                            vault,
+                            source_path,
+                            block_index,
+                            &mut actions,
+                        );
                     });
                 ui.add_space(5.0);
             }
@@ -649,7 +749,17 @@ pub fn render(
                         );
                     }
                     ui.add_space(5.0);
-                    render_inlines(ui, body, p, scaled(15.5), false, &mut actions);
+                    render_inlines(
+                        ui,
+                        body,
+                        p,
+                        scaled(15.5),
+                        false,
+                        vault,
+                        source_path,
+                        block_index,
+                        &mut actions,
+                    );
                 });
             }
             BlockKind::Ordered {
@@ -665,7 +775,17 @@ pub fn render(
                             .monospace()
                             .size(scaled(15.5)),
                     );
-                    render_inlines(ui, body, p, scaled(15.5), false, &mut actions);
+                    render_inlines(
+                        ui,
+                        body,
+                        p,
+                        scaled(15.5),
+                        false,
+                        vault,
+                        source_path,
+                        block_index,
+                        &mut actions,
+                    );
                 });
             }
             BlockKind::Code { language, source } => {
@@ -743,7 +863,7 @@ pub fn render(
                 alt,
                 vault_relative,
             } => {
-                if !render_image(
+                if render_image(
                     ui,
                     vault,
                     source_path,
@@ -752,7 +872,11 @@ pub fn render(
                     *vault_relative,
                     scaled(11.0),
                     p,
-                ) {
+                    image_embed_id(source_path, block_index, 0, target),
+                    false,
+                )
+                .is_none()
+                {
                     egui::Frame::new()
                         .fill(p.panel_alt)
                         .inner_margin(16.0)
@@ -774,6 +898,134 @@ pub fn render(
     actions
 }
 
+#[derive(Clone)]
+struct ImageResizeState {
+    size: egui::Vec2,
+    drag_start_pointer: Option<egui::Pos2>,
+    drag_start_size: Option<egui::Vec2>,
+    drag_handle_rect: Option<egui::Rect>,
+}
+
+fn image_embed_id(
+    source_path: &str,
+    block_index: usize,
+    inline_index: usize,
+    target: &str,
+) -> egui::Id {
+    egui::Id::unique((
+        "ruby-markdown-image-size",
+        source_path,
+        block_index,
+        inline_index,
+        target,
+    ))
+}
+
+fn render_texture_image(
+    ui: &mut egui::Ui,
+    texture: &egui::TextureHandle,
+    natural_size: egui::Vec2,
+    alt: &str,
+    alt_size: f32,
+    alt_target: &str,
+    p: &Palette,
+    embed_id: egui::Id,
+    clickable: bool,
+) -> egui::Response {
+    let max_width = ui.available_width().min(900.0).max(1.0);
+    let aspect_ratio = (natural_size.x / natural_size.y).max(0.01);
+    let state_id = egui::Id::unique(("ruby-markdown-image-resize", embed_id));
+    let mut state = ui
+        .ctx()
+        .data(|data| data.get_temp::<ImageResizeState>(state_id))
+        .unwrap_or_else(|| {
+            let scale = (max_width / natural_size.x).min(1.0);
+            let width = (natural_size.x * scale).max(80.0).min(max_width);
+            ImageResizeState {
+                size: egui::vec2(width, width / aspect_ratio),
+                drag_start_pointer: None,
+                drag_start_size: None,
+                drag_handle_rect: None,
+            }
+        });
+    let width = state.size.x.clamp(80.0_f32.min(max_width), max_width);
+    let desired_size = egui::vec2(width, width / aspect_ratio);
+    let sense = if clickable {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.add(
+        egui::Image::new((texture.id(), desired_size))
+            .fit_to_exact_size(desired_size)
+            .corner_radius(egui::CornerRadius::same(7))
+            .alt_text(alt)
+            .sense(sense),
+    );
+
+    let handle_size = 18.0;
+    let handle_rect = egui::Rect::from_min_max(
+        response.rect.right_bottom() - egui::vec2(handle_size, handle_size),
+        response.rect.right_bottom(),
+    );
+    let handle_id = egui::Id::unique(("ruby-markdown-image-resize-handle", embed_id));
+    let interaction_rect = state.drag_handle_rect.unwrap_or(handle_rect);
+    let handle = ui.interact(interaction_rect, handle_id, egui::Sense::drag());
+    if handle.drag_started() {
+        state.drag_start_pointer = ui.ctx().input(|input| input.pointer.interact_pos());
+        state.drag_start_size = Some(state.size);
+        state.drag_handle_rect = Some(handle_rect);
+    }
+    let pointer_down = ui.ctx().input(|input| input.pointer.primary_down());
+    if pointer_down && state.drag_start_pointer.is_some() {
+        let pointer = ui.ctx().input(|input| input.pointer.interact_pos());
+        if let (Some(pointer), Some(start_pointer), Some(start_size)) =
+            (pointer, state.drag_start_pointer, state.drag_start_size)
+        {
+            let delta = pointer - start_pointer;
+            // A horizontal or vertical drag both resize along the same diagonal
+            // handle. Using the larger scaled component avoids feedback from the
+            // handle moving under the pointer while preserving the aspect ratio.
+            let width_delta = delta.x.max(delta.y * aspect_ratio);
+            let min_width = 80.0_f32.min(max_width);
+            let width = (start_size.x + width_delta).clamp(min_width, max_width);
+            state.size = egui::vec2(width, width / aspect_ratio);
+            ui.ctx().request_repaint();
+        }
+    }
+    if !pointer_down {
+        state.drag_start_pointer = None;
+        state.drag_start_size = None;
+        state.drag_handle_rect = None;
+    }
+    let resizing = state.drag_start_pointer.is_some();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(state_id, state.clone()));
+    if handle.hovered() || resizing || response.hovered() {
+        ui.output_mut(|output| output.cursor_icon = egui::CursorIcon::ResizeNwSe);
+        let painter = ui.painter();
+        let stroke = Stroke::new(1.5, p.accent);
+        painter.line_segment(
+            [
+                handle_rect.left_bottom() + egui::vec2(4.0, -3.0),
+                handle_rect.right_top() + egui::vec2(-3.0, 4.0),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                handle_rect.left_bottom() + egui::vec2(8.0, -3.0),
+                handle_rect.right_top() + egui::vec2(-3.0, 8.0),
+            ],
+            stroke,
+        );
+    }
+    if !alt.is_empty() && alt != alt_target {
+        ui.label(RichText::new(alt).size(alt_size).color(p.faint));
+    }
+    response
+}
+
 fn render_image(
     ui: &mut egui::Ui,
     vault: Option<&crate::vault::Vault>,
@@ -783,16 +1035,21 @@ fn render_image(
     vault_relative: bool,
     alt_size: f32,
     p: &Palette,
-) -> bool {
-    let Some(vault) = vault else { return false };
+    embed_id: egui::Id,
+    clickable: bool,
+) -> Option<egui::Response> {
+    if is_web_url(target) {
+        return render_remote_image(ui, target, alt, alt_size, p, embed_id, clickable);
+    }
+    let Some(vault) = vault else { return None };
     let Some(path) = vault.resolve_image(source_path, target, vault_relative) else {
-        return false;
+        return None;
     };
     let Ok(metadata) = std::fs::metadata(&path) else {
-        return false;
+        return None;
     };
     if !metadata.is_file() {
-        return false;
+        return None;
     }
     let cache_id = egui::Id::unique(("ruby-markdown-image", &path, metadata.modified().ok()));
     let texture = if let Some(texture) = ui
@@ -802,10 +1059,10 @@ fn render_image(
         texture
     } else {
         let Ok(bytes) = std::fs::read(&path) else {
-            return false;
+            return None;
         };
         let Ok(image) = image::load_from_memory(&bytes) else {
-            return false;
+            return None;
         };
         let rgba = image.to_rgba8();
         let (width, height) = rgba.dimensions();
@@ -822,18 +1079,18 @@ fn render_image(
             .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
         texture
     };
-    let size = texture.resolution_vec2();
-    let max_width = ui.available_width().min(900.0);
-    let scale = (max_width / size.x).min(1.0);
-    ui.add(
-        egui::Image::new((texture.id(), size * scale))
-            .corner_radius(egui::CornerRadius::same(7))
-            .alt_text(alt),
+    let response = render_texture_image(
+        ui,
+        &texture,
+        texture.resolution_vec2(),
+        alt,
+        alt_size,
+        target,
+        p,
+        embed_id,
+        clickable,
     );
-    if !alt.is_empty() && alt != target {
-        ui.label(RichText::new(alt).size(alt_size).color(p.faint));
-    }
-    true
+    Some(response)
 }
 
 fn render_inlines(
@@ -842,11 +1099,14 @@ fn render_inlines(
     p: &Palette,
     size: f32,
     heading: bool,
+    vault: Option<&crate::vault::Vault>,
+    source_path: &str,
+    block_index: usize,
     actions: &mut Vec<MarkdownAction>,
 ) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        for inline in inlines {
+        for (inline_index, inline) in inlines.iter().enumerate() {
             match inline {
                 Inline::Text(text) => {
                     let mut rt = RichText::new(text).size(size).color(p.text);
@@ -886,6 +1146,54 @@ fn render_inlines(
                             .color(p.accent),
                     );
                 }
+                Inline::Image { alt, target } => {
+                    let _ = render_image(
+                        ui,
+                        vault,
+                        source_path,
+                        target,
+                        alt,
+                        false,
+                        size * 0.7,
+                        p,
+                        image_embed_id(source_path, block_index, inline_index, target),
+                        false,
+                    );
+                }
+                Inline::LinkedImage { alt, image, target } => {
+                    if is_web_url(image) {
+                        if let Some(response) = render_remote_image(
+                            ui,
+                            image,
+                            alt,
+                            size * 0.7,
+                            p,
+                            image_embed_id(source_path, block_index, inline_index, image),
+                            true,
+                        ) {
+                            if response.clicked() {
+                                actions.push(MarkdownAction::OpenUrl(target.clone()));
+                            }
+                        }
+                    } else {
+                        if let Some(response) = render_image(
+                            ui,
+                            vault,
+                            source_path,
+                            image,
+                            alt,
+                            false,
+                            size * 0.7,
+                            p,
+                            image_embed_id(source_path, block_index, inline_index, image),
+                            true,
+                        ) {
+                            if response.clicked() {
+                                actions.push(MarkdownAction::OpenNote(target.clone()));
+                            }
+                        }
+                    }
+                }
                 Inline::Link { label, target } => {
                     let response = ui
                         .add(
@@ -896,7 +1204,7 @@ fn render_inlines(
                         )
                         .on_hover_text(target);
                     if response.clicked() {
-                        if target.starts_with("http://") || target.starts_with("https://") {
+                        if is_web_url(target) {
                             actions.push(MarkdownAction::OpenUrl(target.clone()));
                         } else {
                             actions.push(MarkdownAction::OpenNote(target.clone()));
@@ -929,6 +1237,122 @@ fn render_inlines(
     });
 }
 
+fn is_web_url(target: &str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://")
+}
+
+#[derive(Clone)]
+enum RemoteImageState {
+    Loading,
+    Ready(Vec<u8>),
+    Failed,
+}
+
+static REMOTE_IMAGES: OnceLock<Mutex<HashMap<String, RemoteImageState>>> = OnceLock::new();
+
+fn remote_image_bytes(ctx: &egui::Context, url: &str) -> Option<Vec<u8>> {
+    let cache = REMOTE_IMAGES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache_guard = cache.lock().ok()?;
+    match cache_guard.get(url) {
+        Some(RemoteImageState::Ready(bytes)) => return Some(bytes.clone()),
+        Some(RemoteImageState::Loading | RemoteImageState::Failed) => return None,
+        None => {
+            cache_guard.insert(url.to_owned(), RemoteImageState::Loading);
+        }
+    }
+    drop(cache_guard);
+
+    let url = url.to_owned();
+    let repaint = ctx.clone();
+    std::thread::spawn(move || {
+        let result = fetch_remote_image(&url);
+        let state = if let Ok(bytes) = result {
+            RemoteImageState::Ready(bytes)
+        } else {
+            RemoteImageState::Failed
+        };
+        if let Ok(mut cache) = REMOTE_IMAGES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+        {
+            cache.insert(url, state);
+        }
+        repaint.request_repaint();
+    });
+    None
+}
+
+fn fetch_remote_image(url: &str) -> Result<Vec<u8>, String> {
+    const MAX_REMOTE_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .user_agent("RubyAI Synchrony")
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .get(url)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|error| error.to_string())?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_REMOTE_IMAGE_BYTES)
+    {
+        return Err("remote image is too large".to_owned());
+    }
+    let bytes = response.bytes().map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_REMOTE_IMAGE_BYTES {
+        return Err("remote image is too large".to_owned());
+    }
+    Ok(bytes.to_vec())
+}
+
+fn render_remote_image(
+    ui: &mut egui::Ui,
+    target: &str,
+    alt: &str,
+    alt_size: f32,
+    p: &Palette,
+    embed_id: egui::Id,
+    clickable: bool,
+) -> Option<egui::Response> {
+    let bytes = remote_image_bytes(ui.ctx(), target)?;
+    let cache_id = egui::Id::unique(("ruby-markdown-remote-image", target));
+    let texture = if let Some(texture) = ui
+        .ctx()
+        .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
+    {
+        texture
+    } else {
+        let image = image::load_from_memory(&bytes).ok()?;
+        let rgba = image.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        let color_image = egui::ColorImage::from_rgba_unmultiplied(
+            [width as usize, height as usize],
+            rgba.as_raw(),
+        );
+        let texture = ui
+            .ctx()
+            .load_texture(target, color_image, egui::TextureOptions::LINEAR);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+        texture
+    };
+    let response = render_texture_image(
+        ui,
+        &texture,
+        texture.resolution_vec2(),
+        alt,
+        alt_size,
+        target,
+        p,
+        embed_id,
+        clickable,
+    );
+    Some(response)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -941,6 +1365,48 @@ mod tests {
         assert_eq!(doc.links, vec!["Target"]);
         assert_eq!(doc.tags, vec!["ruby/tips"]);
         assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Paragraph(i) if i.iter().any(|x| matches!(x, Inline::Strong(v) if v == "bold")))));
+    }
+
+    #[test]
+    fn parses_web_links_and_linked_images() {
+        let doc = Document::parse(
+            "[Ruby](https://www.rust-lang.org/learn)\n\nhttps://example.com/docs.\n\nSee https://example.com now.",
+        );
+        assert!(matches!(
+            &doc.blocks[0].kind,
+            BlockKind::Paragraph(inlines)
+                if inlines.iter().any(|inline| matches!(
+                    inline,
+                    Inline::Link { label, target }
+                        if label == "Ruby" && target == "https://www.rust-lang.org/learn"
+                ))
+        ));
+        assert!(matches!(
+            &doc.blocks[1].kind,
+            BlockKind::Paragraph(inlines)
+                if inlines.iter().any(|inline| matches!(
+                    inline,
+                    Inline::Link { target, .. } if target == "https://example.com/docs"
+                ))
+        ));
+        assert!(matches!(
+            &doc.blocks[2].kind,
+            BlockKind::Paragraph(inlines)
+                if inlines.iter().any(|inline| matches!(
+                    inline,
+                    Inline::Link { target, .. } if target == "https://example.com"
+                ))
+        ));
+        let linked = parse_inlines(
+            "[![Gatlinburg](https://example.com/thumb.jpg)](https://example.com/page)",
+        );
+        assert!(matches!(
+            linked.as_slice(),
+            [Inline::LinkedImage { alt, image, target }]
+                if alt == "Gatlinburg"
+                    && image == "https://example.com/thumb.jpg"
+                    && target == "https://example.com/page"
+        ));
     }
 
     #[test]
