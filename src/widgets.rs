@@ -1426,12 +1426,15 @@ pub fn relative_time(timestamp: u64) -> String {
 pub fn shortcut_label(ui: &mut Ui, keys: &str, p: &Palette) {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         for key in keys.split('+').rev() {
-            ui.label(
-                RichText::new(format!(" {key} "))
-                    .monospace()
-                    .size(p.ui_size(10.5))
-                    .color(p.muted)
-                    .background_color(p.panel_alt),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(" {key} "))
+                        .monospace()
+                        .size(p.ui_size(10.5))
+                        .color(p.muted)
+                        .background_color(p.panel_alt),
+                )
+                .extend(),
             );
         }
     });

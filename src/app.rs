@@ -3031,18 +3031,29 @@ impl RubyApp {
         }
         let mut open = true;
         let mut changed = false;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([560.0, 510.0])
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .frame(window_frame(p, 18))
-            .show(ctx, |ui| {
-                workspace::rule(ui, p);
-                widgets::brand(ui, p, false);
-                widgets::divider(ui, p);
-                ScrollArea::vertical().show(ui, |ui| {
+        let content_rect = ctx.content_rect();
+        let viewport = content_rect.size();
+        let size_scale = p.ui_scale.sqrt();
+        let default_width = (560.0 * size_scale).clamp(480.0, (viewport.x - 48.0).max(320.0));
+        let default_height = (510.0 * size_scale).clamp(420.0, (viewport.y - 48.0).max(300.0));
+        let max_size = egui::vec2(
+            (viewport.x - 32.0).max(320.0),
+            (viewport.y - 32.0).max(300.0),
+        );
+        let default_pos =
+            content_rect.center() - egui::vec2(default_width * 0.5, default_height * 0.5);
+        let mut settings_contents = |ui: &mut Ui| {
+            workspace::rule(ui, p);
+            widgets::brand(ui, p, false);
+            widgets::divider(ui, p);
+            let scroll_right_padding = (14.0 * p.ui_scale).round() as i8;
+            ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .content_margin(Margin {
+                    right: scroll_right_padding,
+                    ..Margin::ZERO
+                })
+                .show(ui, |ui| {
                     widgets::section_label(ui, "Appearance", p);
                     ui.horizontal(|ui| {
                         ui.label("Theme");
@@ -3140,7 +3151,8 @@ impl RubyApp {
                                     .size(p.ui_size(11.5))
                                     .color(p.muted),
                             )
-                            .selectable(true),
+                            .selectable(true)
+                            .wrap(),
                         );
                         ui.label(
                             RichText::new(format!(
@@ -3197,7 +3209,33 @@ impl RubyApp {
                         .color(p.faint),
                     );
                 });
+        };
+
+        let viewport_id = egui::ViewportId::from_hash_of("rubyai-settings");
+        let viewport_builder = egui::ViewportBuilder::default()
+            .with_title("Settings")
+            .with_inner_size([default_width, default_height])
+            .with_min_inner_size([320.0, 240.0])
+            .with_max_inner_size(max_size)
+            .with_position(default_pos)
+            .with_resizable(true)
+            .with_close_button(true);
+        let close_requested =
+            ctx.show_viewport_immediate(viewport_id, viewport_builder, |ui, viewport_class| {
+                let close_requested = ui.input(|input| input.viewport().close_requested());
+                if viewport_class == egui::ViewportClass::EmbeddedWindow {
+                    settings_contents(ui);
+                } else {
+                    egui::Frame::new()
+                        .fill(p.panel)
+                        .inner_margin(Margin::same(18))
+                        .show(ui, |ui| settings_contents(ui));
+                }
+                close_requested
             });
+        if close_requested {
+            open = false;
+        }
         if changed {
             self.save_settings();
         }
@@ -3690,6 +3728,11 @@ mod tests {
         let mut settings = ctx.run_ui(input, |ui| app.draw(ui));
         assert!(!settings.shapes.is_empty());
         settings.textures_delta.clear();
+
+        app.settings.ui_scale = 2.0;
+        let mut large_settings = ctx.run_ui(compact.clone(), |ui| app.draw(ui));
+        assert!(!large_settings.shapes.is_empty());
+        large_settings.textures_delta.clear();
 
         app.settings_open = false;
         app.presenting = true;
