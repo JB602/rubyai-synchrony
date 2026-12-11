@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -247,6 +248,41 @@ enum Dialog {
         target_tab: usize,
         template: Option<String>,
     },
+    Link {
+        target_tab: usize,
+        selection: Range<usize>,
+        kind: crate::source::LinkKind,
+        label: String,
+        target: String,
+        edit: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct LinkPicker {
+    source_path: String,
+    source_revision: blake3::Hash,
+    selection: Range<usize>,
+    label: String,
+    query: String,
+    selected_note: Option<String>,
+    match_index: usize,
+    focus_search: bool,
+}
+
+enum LinkPickerChoice {
+    Note(String),
+    Target(String),
+    Paragraph(ParagraphTarget),
+}
+
+#[derive(Clone, Debug)]
+struct ParagraphTarget {
+    note_path: String,
+    start_line: usize,
+    end_line: usize,
+    preview: String,
+    block_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -381,6 +417,7 @@ pub struct RubyApp {
     search_results: Vec<SearchHit>,
     search_content: bool,
     dialog: Option<Dialog>,
+    link_picker: Option<LinkPicker>,
     command_palette: bool,
     command_query: String,
     quick_switcher: bool,
@@ -468,6 +505,7 @@ impl RubyApp {
             search_results: Vec::new(),
             search_content: true,
             dialog: None,
+            link_picker: None,
             command_palette: false,
             command_query: String::new(),
             quick_switcher: false,
@@ -514,10 +552,23 @@ impl RubyApp {
     fn open_note(&mut self, requested: &str) {
         let Some(vault) = &self.vault else { return };
         let source = self.active_path().unwrap_or_default();
+        let anchor = requested
+            .split_once('#')
+            .map(|(_, anchor)| anchor.trim())
+            .filter(|anchor| !anchor.is_empty())
+            .map(str::to_owned);
         let Some(path) = vault.resolve(&source, requested) else {
             self.status = format!("Note not found: {requested}");
             return;
         };
+        let anchor_line = anchor.as_deref().and_then(|anchor| {
+            self.tabs
+                .iter()
+                .find(|tab| tab.path == path)
+                .map(|tab| tab.buffer.as_str())
+                .or_else(|| vault.note(&path).map(|note| note.content.as_str()))
+                .and_then(|content| anchor_line(content, anchor))
+        });
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
             self.active_tab = index;
         } else if let Some(note) = vault.note(&path) {
@@ -526,8 +577,12 @@ impl RubyApp {
             self.active_tab = self.tabs.len() - 1;
         }
         self.push_history();
-        self.main_view = ViewMode::Source;
         self.show_graph_page = false;
+        if let Some(line) = anchor_line
+            && let Some(tab) = self.tabs.get_mut(self.active_tab)
+        {
+            tab.scroll_to_line = Some(line);
+        }
         if self.side_view == SideView::Search {
             self.side_view = SideView::Files;
         }
@@ -1023,6 +1078,32 @@ impl RubyApp {
                     }
                 }
             }
+            Dialog::Link {
+                target_tab,
+                selection,
+                kind,
+                label,
+                target,
+                edit: _,
+            } => {
+                if let Some(tab) = self.tabs.get_mut(target_tab) {
+                    let replacement = match kind {
+                        crate::source::LinkKind::Internal => {
+                            let target = target.trim();
+                            let label = label.trim();
+                            if label.is_empty() || label == target {
+                                format!("[[{target}]]")
+                            } else {
+                                format!("[[{target}|{label}]]")
+                            }
+                        }
+                        crate::source::LinkKind::External => {
+                            format!("[{}]({})", label.trim(), target.trim())
+                        }
+                    };
+                    replace_char_range(&mut tab.buffer, selection, &replacement);
+                }
+            }
         }
     }
 
@@ -1041,6 +1122,7 @@ impl RubyApp {
             self.settings_open = false;
             self.review_open = false;
             self.dialog = None;
+            self.link_picker = None;
         }
         if input.key_pressed(Key::F5) {
             self.run_command(Command::Present);
@@ -2364,9 +2446,10 @@ impl RubyApp {
     }
 
     fn source_editor(&mut self, ui: &mut Ui, p: &Palette) {
+        let link_edit = self.link_picker_bar(ui, p);
         let tab = &mut self.tabs[self.active_tab];
         let jump = tab.scroll_to_line.take();
-        if let Some(line) = crate::source::show(
+        if let Some(action) = crate::source::show(
             ui,
             p,
             &tab.path,
@@ -2375,17 +2458,383 @@ impl RubyApp {
             self.settings.line_numbers,
             self.settings.editor_font_size,
             jump,
+            link_edit,
         ) {
-            self.status = format!("Jumped to line {line}");
+            match action {
+                crate::source::SourceAction::Jumped(line) => {
+                    self.status = format!("Jumped to line {line}");
+                }
+                crate::source::SourceAction::Search(query) => {
+                    self.search_query = query;
+                    self.search_content = true;
+                    self.search_results = self
+                        .vault
+                        .as_ref()
+                        .map(|vault| vault.search(&self.search_query, self.search_content))
+                        .unwrap_or_default();
+                    self.side_view = SideView::Search;
+                    self.show_graph_page = false;
+                    self.settings.left_sidebar = true;
+                    self.focus_search = true;
+                }
+                crate::source::SourceAction::Link {
+                    kind,
+                    selection,
+                    label,
+                    target,
+                    edit,
+                } => {
+                    if kind == crate::source::LinkKind::Internal && !edit {
+                        self.link_picker = Some(LinkPicker {
+                            source_path: tab.path.clone(),
+                            source_revision: blake3::hash(tab.buffer.as_bytes()),
+                            selection,
+                            label,
+                            query: String::new(),
+                            selected_note: None,
+                            match_index: 0,
+                            focus_search: true,
+                        });
+                        ui.ctx().request_repaint();
+                    } else {
+                        self.dialog = Some(Dialog::Link {
+                            target_tab: self.active_tab,
+                            selection,
+                            kind,
+                            label,
+                            target,
+                            edit,
+                        });
+                    }
+                }
+            }
         }
     }
 
+    fn link_picker_bar(&mut self, ui: &mut Ui, p: &Palette) -> Option<(Range<usize>, String)> {
+        let mut picker = self.link_picker.take()?;
+        let tab = self.tabs.get(self.active_tab)?;
+        if tab.path != picker.source_path {
+            return None;
+        }
+
+        let search_id = ui.make_persistent_id(("link-target", &picker.source_path));
+        let mut close = false;
+        let mut choice = None;
+        egui::Frame::new()
+            .fill(p.panel_alt)
+            .stroke(Stroke::new(1.0, p.border))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                if std::mem::take(&mut picker.focus_search) {
+                    ui.memory_mut(|memory| memory.request_focus(search_id));
+                }
+                let (up, down, enter) = if ui.memory(|memory| memory.has_focus(search_id)) {
+                    ui.input_mut(|input| {
+                        let plain = egui::Modifiers::NONE;
+                        (
+                            input.consume_key(plain, Key::ArrowUp),
+                            input.consume_key(plain, Key::ArrowDown),
+                            input.consume_key(plain, Key::Enter),
+                        )
+                    })
+                } else {
+                    (false, false, false)
+                };
+                let search = ui
+                    .horizontal(|ui| {
+                        ui.label(RichText::new("Link target").size(p.ui_size(12.0)).strong());
+                        let response = ui.add(
+                            TextEdit::singleline(&mut picker.query)
+                                .id(search_id)
+                                .desired_width(
+                                    (ui.available_width() - p.ui_size(72.0)).clamp(48.0, 420.0),
+                                )
+                                .hint_text("Search notes, headings, or paragraphs")
+                                .event_filter(egui::EventFilter {
+                                    horizontal_arrows: true,
+                                    vertical_arrows: true,
+                                    ..Default::default()
+                                })
+                                .return_key(None),
+                        );
+                        close = widgets::icon_pill(ui, widgets::Icon::Close, "Close", false, p)
+                            .clicked();
+                        response
+                    })
+                    .inner;
+                if close {
+                    return;
+                }
+
+                if search.changed() {
+                    picker.match_index = 0;
+                    if picker.selected_note.as_ref().is_some_and(|path| {
+                        picker.query != *path
+                            && !picker
+                                .query
+                                .strip_prefix(path)
+                                .is_some_and(|suffix| suffix.starts_with('#'))
+                    }) {
+                        picker.selected_note = None;
+                    }
+                }
+                if let Some(path) = &picker.selected_note {
+                    let back = ui
+                        .horizontal(|ui| {
+                            let back =
+                                widgets::icon_pill(ui, widgets::Icon::ArrowLeft, "Notes", false, p);
+                            ui.label(RichText::new(path).size(p.ui_size(11.5)).color(p.muted));
+                            back
+                        })
+                        .inner;
+                    if back.clicked() {
+                        picker.selected_note = None;
+                        picker.query.clear();
+                        picker.match_index = 0;
+                        search.request_focus();
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                }
+
+                let rows = self.link_picker_rows(&picker);
+                let last = rows.len().saturating_sub(1);
+                picker.match_index = picker.match_index.min(last);
+                if down {
+                    picker.match_index = (picker.match_index + 1).min(last);
+                }
+                if up {
+                    picker.match_index = picker.match_index.saturating_sub(1);
+                }
+                let mut chosen = enter.then_some(picker.match_index);
+                let scroll_id = ("link-target-results", picker.selected_note.as_deref());
+                ScrollArea::vertical()
+                    .id_salt(scroll_id)
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        if rows.is_empty() {
+                            ui.label(RichText::new("No matching notes").color(p.faint));
+                        }
+                        for (index, (label, _)) in rows.iter().enumerate() {
+                            let highlighted = picker.match_index == index;
+                            let response = ui.selectable_label(
+                                highlighted,
+                                RichText::new(label).size(p.ui_size(11.5)),
+                            );
+                            if response.clicked() {
+                                chosen = Some(index);
+                            }
+                            if highlighted && (up || down || search.changed()) {
+                                response.scroll_to_me(None);
+                            }
+                        }
+                    });
+                if let Some(index) = chosen
+                    && index < rows.len()
+                {
+                    choice = rows.into_iter().nth(index).map(|(_, choice)| choice);
+                }
+            });
+
+        if close {
+            return None;
+        }
+        let target = match choice {
+            Some(LinkPickerChoice::Note(path)) => {
+                picker.query.clone_from(&path);
+                picker.selected_note = Some(path);
+                picker.match_index = 0;
+                let mut state =
+                    egui::text_edit::TextEditState::load(ui.ctx(), search_id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(picker.query.chars().count()),
+                    )));
+                state.store(ui.ctx(), search_id);
+                ui.memory_mut(|memory| memory.request_focus(search_id));
+                ui.ctx().request_repaint();
+                self.link_picker = Some(picker);
+                return None;
+            }
+            Some(choice) => {
+                if blake3::hash(tab.buffer.as_bytes()) != picker.source_revision {
+                    self.status =
+                        "The source text changed. Reopen Add link to choose a target.".into();
+                    return None;
+                }
+                match choice {
+                    LinkPickerChoice::Target(target) => target,
+                    LinkPickerChoice::Paragraph(paragraph) => {
+                        let same_note = paragraph.note_path == picker.source_path;
+                        if same_note
+                            && paragraph.block_id.is_none()
+                            && let Some(offset) = block_id_offset(&tab.buffer, paragraph.end_line)
+                        {
+                            let offset = tab.buffer[..offset].chars().count();
+                            if picker.selection.start < offset && offset < picker.selection.end {
+                                self.status =
+                                    "The selected text crosses the block ID position.".into();
+                                self.link_picker = Some(picker);
+                                return None;
+                            }
+                            if offset <= picker.selection.start {
+                                // The space, caret, and generated ID precede the source selection.
+                                let added = 2 + generated_block_id(&paragraph).len();
+                                picker.selection.start += added;
+                                picker.selection.end += added;
+                            }
+                        }
+                        match self.ensure_block_id(&paragraph) {
+                            Ok(id) => {
+                                let path = if same_note { "" } else { &paragraph.note_path };
+                                format!("{path}#^{id}")
+                            }
+                            Err(error) => {
+                                self.status = error;
+                                picker.focus_search = true;
+                                self.link_picker = Some(picker);
+                                return None;
+                            }
+                        }
+                    }
+                    LinkPickerChoice::Note(_) => unreachable!(),
+                }
+            }
+            None => {
+                self.link_picker = Some(picker);
+                return None;
+            }
+        };
+        let label = picker.label.trim();
+        let replacement = if label.is_empty() {
+            format!("[[{target}]]")
+        } else {
+            format!("[[{target}|{label}]]")
+        };
+        self.status = format!("Linked to {target}");
+        Some((picker.selection, replacement))
+    }
+
+    fn link_picker_rows(&self, picker: &LinkPicker) -> Vec<(String, LinkPickerChoice)> {
+        let query = picker.query.trim().to_lowercase();
+        let Some(path) = &picker.selected_note else {
+            return self
+                .vault
+                .iter()
+                .flat_map(|vault| vault.notes.values())
+                .filter(|note| target_path_matches(&note.path, &note.title, &query))
+                .map(|note| {
+                    (
+                        format!("{}  ·  {}", note.title, note.path),
+                        LinkPickerChoice::Note(note.path.clone()),
+                    )
+                })
+                .collect();
+        };
+        let filter = picker
+            .query
+            .strip_prefix(path)
+            .unwrap_or_default()
+            .trim_start_matches('#')
+            .trim()
+            .to_lowercase();
+        let mut rows = vec![(
+            format!("{path}  ·  Link to note"),
+            LinkPickerChoice::Target(path.clone()),
+        )];
+        let content = self
+            .tabs
+            .iter()
+            .find(|tab| tab.path == *path)
+            .map(|tab| tab.buffer.as_str())
+            .or_else(|| {
+                self.vault
+                    .as_ref()?
+                    .note(path)
+                    .map(|note| note.content.as_str())
+            });
+        let Some(content) = content else {
+            return rows;
+        };
+        let fragment_path = if path == &picker.source_path {
+            ""
+        } else {
+            path.as_str()
+        };
+        for (index, line) in content.lines().enumerate() {
+            if let Some((level, heading)) = markdown::parse_heading(line.trim())
+                && heading.to_lowercase().contains(&filter)
+            {
+                let indent = "  ".repeat(usize::from(level.saturating_sub(1)));
+                rows.push((
+                    format!("{indent}{heading}  · line {}", index + 1),
+                    LinkPickerChoice::Target(format!("{fragment_path}#{heading}")),
+                ));
+            }
+        }
+        for paragraph in paragraph_targets(content, path) {
+            let matches = paragraph.preview.to_lowercase().contains(&filter)
+                || paragraph
+                    .block_id
+                    .as_ref()
+                    .is_some_and(|id| id.to_lowercase().contains(filter.trim_start_matches('^')));
+            if matches {
+                let suffix = if paragraph.block_id.is_some() {
+                    "block ID"
+                } else {
+                    "add block ID"
+                };
+                let label = format!(
+                    "¶ {}  · lines {}–{}  · {suffix}",
+                    paragraph.preview, paragraph.start_line, paragraph.end_line
+                );
+                rows.push((label, LinkPickerChoice::Paragraph(paragraph)));
+            }
+        }
+        rows
+    }
+
+    fn ensure_block_id(&mut self, paragraph: &ParagraphTarget) -> Result<String, String> {
+        if let Some(block_id) = &paragraph.block_id {
+            return Ok(block_id.clone());
+        }
+        let block_id = generated_block_id(paragraph);
+        let tab_index = self
+            .tabs
+            .iter()
+            .position(|tab| tab.path == paragraph.note_path);
+        let content = if let Some(index) = tab_index {
+            self.tabs[index].buffer.clone()
+        } else {
+            self.vault
+                .as_ref()
+                .and_then(|vault| vault.note(&paragraph.note_path))
+                .map(|note| note.content.clone())
+                .ok_or_else(|| format!("Note not found: {}", paragraph.note_path))?
+        };
+        let updated = append_block_id(&content, paragraph.end_line, &block_id)
+            .ok_or_else(|| "Could not add a block ID to that paragraph".to_owned())?;
+        if let Some(index) = tab_index {
+            self.tabs[index].buffer = updated;
+        } else {
+            self.vault
+                .as_mut()
+                .ok_or_else(|| "Could not add a block ID because no vault is open".to_owned())?
+                .save_note(&paragraph.note_path, &updated)
+                .map_err(|error| format!("Could not add a block ID: {error}"))?;
+        }
+        Ok(block_id)
+    }
+
     fn reading_view(&mut self, ui: &mut Ui, p: &Palette) {
-        let Some(tab) = self.tabs.get(self.active_tab) else {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
         };
         let source = tab.buffer.clone();
         let source_path = tab.path.clone();
+        let jump = tab.scroll_to_line.take();
         let mut actions = Vec::new();
         ScrollArea::vertical()
             .id_salt(("reader", &source_path))
@@ -2410,6 +2859,7 @@ impl RubyApp {
                             self.vault.as_ref(),
                             &source_path,
                             self.settings.reader_font_size,
+                            jump,
                         );
                     });
                 });
@@ -2682,6 +3132,7 @@ impl RubyApp {
                             self.vault.as_ref(),
                             &source_path,
                             self.settings.reader_font_size,
+                            None,
                         );
                     });
                 ui.horizontal(|ui| {
@@ -2884,6 +3335,15 @@ impl RubyApp {
             Dialog::ConfirmDelete { .. } => "Move to trash?",
             Dialog::OpenVault { .. } => "Open vault",
             Dialog::InsertTemplate { .. } => "Insert template",
+            Dialog::Link { edit, kind, .. } => {
+                if *edit {
+                    "Edit link"
+                } else if *kind == crate::source::LinkKind::External {
+                    "Add external link"
+                } else {
+                    "Add link"
+                }
+            }
         };
         let (action_label, action_icon) = match &dialog {
             Dialog::CreateNote { .. } | Dialog::CreateFolder { .. } => {
@@ -2895,6 +3355,7 @@ impl RubyApp {
             Dialog::ConfirmDelete { .. } => ("Move to trash", widgets::Icon::Close),
             Dialog::OpenVault { .. } => ("Open vault", widgets::Icon::Folder),
             Dialog::InsertTemplate { .. } => ("Insert", widgets::Icon::Files),
+            Dialog::Link { .. } => ("Apply", widgets::Icon::Files),
         };
         egui::Window::new(title)
             .open(&mut open)
@@ -3000,6 +3461,70 @@ impl RubyApp {
                             if ui.selectable_label(template.as_deref() == Some(&name), &name).clicked() {
                                 *template = Some(name.clone());
                             }
+                        }
+                    }
+                    Dialog::Link {
+                        kind,
+                        label,
+                        target,
+                        ..
+                    } => {
+                        ui.label(RichText::new("Label").size(p.ui_size(11.5)).color(p.faint));
+                        ui.add(
+                            TextEdit::singleline(label)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Visible text"),
+                        );
+                        ui.label(
+                            RichText::new(if *kind == crate::source::LinkKind::Internal {
+                                "Internal note"
+                            } else {
+                                "URL"
+                            })
+                            .size(p.ui_size(11.5))
+                            .color(p.faint),
+                        );
+                        ui.add(
+                            TextEdit::singleline(target)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(if *kind == crate::source::LinkKind::Internal {
+                                    "Folder/Note.md"
+                                } else {
+                                    "https://example.com"
+                                }),
+                        );
+                        if *kind == crate::source::LinkKind::Internal {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Vault notes")
+                                    .size(p.ui_size(11.5))
+                                    .color(p.faint),
+                            );
+                            let mut notes: Vec<(String, String)> = self
+                                .vault
+                                .as_ref()
+                                .map(|vault| {
+                                    vault
+                                        .notes
+                                        .values()
+                                        .map(|note| (note.path.clone(), note.title.clone()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            notes.sort_by(|left, right| left.0.cmp(&right.0));
+                            ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                for (path, title) in notes.into_iter().take(12) {
+                                    if ui
+                                        .button(
+                                            RichText::new(format!("{title}  ·  {path}"))
+                                                .size(p.ui_size(11.5)),
+                                        )
+                                        .clicked()
+                                    {
+                                        *target = path;
+                                    }
+                                }
+                            });
                         }
                     }
                 }
@@ -3511,10 +4036,387 @@ fn tab_modified(path: &str, vault: Option<&Vault>) -> u64 {
     vault.and_then(|v| v.note(path)).map_or(0, |n| n.modified)
 }
 
+fn anchor_line(content: &str, anchor: &str) -> Option<usize> {
+    let anchor = anchor.trim();
+    if let Some(block_id) = anchor.strip_prefix('^') {
+        return content.lines().enumerate().find_map(|(index, line)| {
+            parse_block_id(line)
+                .filter(|id| id == block_id)
+                .map(|_| index + 1)
+        });
+    }
+    content.lines().enumerate().find_map(|(index, line)| {
+        markdown::parse_heading(line.trim()).and_then(|(_, heading)| {
+            heading
+                .trim()
+                .eq_ignore_ascii_case(anchor)
+                .then_some(index + 1)
+        })
+    })
+}
+
+fn target_path_matches(path: &str, title: &str, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let path_lower = path.to_lowercase();
+    let title_lower = title.to_lowercase();
+    if !query.contains('/') {
+        return path_lower.contains(&query.to_lowercase())
+            || title_lower.contains(&query.to_lowercase());
+    }
+    let parts: Vec<&str> = query.split('/').filter(|part| !part.is_empty()).collect();
+    let path_parts: Vec<&str> = path_lower.split('/').collect();
+    parts.len() <= path_parts.len()
+        && parts
+            .iter()
+            .enumerate()
+            .all(|(index, part)| path_parts[index].starts_with(&part.to_lowercase()))
+}
+
+fn paragraph_targets(content: &str, note_path: &str) -> Vec<ParagraphTarget> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut targets = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if !is_plain_paragraph_line(lines[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut end = index;
+        while end + 1 < lines.len() && is_plain_paragraph_line(lines[end + 1]) {
+            end += 1;
+        }
+        let mut preview_parts: Vec<String> = lines[start..=end]
+            .iter()
+            .map(|line| line.trim().to_owned())
+            .collect();
+        let block_id = preview_parts
+            .last()
+            .and_then(|line| parse_block_id(line))
+            .or_else(|| parse_block_id(lines[end]));
+        if block_id.is_some()
+            && let Some(last) = preview_parts.last_mut()
+            && let Some((text, suffix)) = last.rsplit_once(' ')
+            && suffix.starts_with('^')
+        {
+            *last = text.to_owned();
+        }
+        let mut preview = preview_parts.join(" ");
+        if preview.chars().count() > 80 {
+            preview = preview.chars().take(77).collect::<String>() + "...";
+        }
+        targets.push(ParagraphTarget {
+            note_path: note_path.to_owned(),
+            start_line: start + 1,
+            end_line: end + 1,
+            preview,
+            block_id,
+        });
+        index = end + 1;
+    }
+    targets
+}
+
+fn is_plain_paragraph_line(line: &str) -> bool {
+    let line = line.trim();
+    !line.is_empty()
+        && markdown::parse_heading(line).is_none()
+        && !line.starts_with("```")
+        && !line.starts_with("~~~")
+        && !line.starts_with('>')
+        && !line.starts_with("- ")
+        && !line.starts_with("* ")
+        && !line.starts_with("+ ")
+        && !line.starts_with("- [")
+        && !line.starts_with("![")
+        && !markdown::is_rule(line)
+}
+
+fn parse_block_id(line: &str) -> Option<String> {
+    let token = line.split_whitespace().last()?;
+    let id = token.strip_prefix('^')?;
+    (!id.is_empty()
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        }))
+    .then(|| id.to_owned())
+}
+
+fn generated_block_id(paragraph: &ParagraphTarget) -> String {
+    let seed = format!(
+        "{}:{}:{}",
+        paragraph.note_path, paragraph.start_line, paragraph.preview
+    );
+    let digest = blake3::hash(seed.as_bytes()).to_hex();
+    format!("ruby-{}", &digest[..12])
+}
+
+fn block_id_offset(content: &str, line: usize) -> Option<usize> {
+    let (start, end) = line_byte_range(content, line)?;
+    let trimmed_len = content[start..end].trim_end().len();
+    (trimmed_len > 0).then_some(start + trimmed_len)
+}
+
+fn append_block_id(content: &str, line: usize, block_id: &str) -> Option<String> {
+    let offset = block_id_offset(content, line)?;
+    let mut updated = content.to_owned();
+    updated.insert_str(offset, &format!(" ^{block_id}"));
+    Some(updated)
+}
+
+fn line_byte_range(content: &str, line: usize) -> Option<(usize, usize)> {
+    let mut start = 0;
+    for (index, segment) in content.split_inclusive('\n').enumerate() {
+        let end = start + segment.trim_end_matches('\n').len();
+        if index + 1 == line {
+            return Some((start, end));
+        }
+        start += segment.len();
+    }
+    None
+}
+
+fn replace_char_range(text: &mut String, range: Range<usize>, replacement: &str) {
+    let start = text
+        .char_indices()
+        .nth(range.start)
+        .map_or(text.len(), |(index, _)| index);
+    let end = text
+        .char_indices()
+        .nth(range.end)
+        .map_or(text.len(), |(index, _)| index);
+    text.replace_range(start..end, replacement);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn target_picker_queries_respect_nested_paths() {
+        assert!(target_path_matches(
+            "Projects/Ruby/Notes.md",
+            "Notes",
+            "pro"
+        ));
+        assert!(target_path_matches(
+            "Projects/Ruby/Notes.md",
+            "Notes",
+            "Projects/ru"
+        ));
+        assert!(target_path_matches(
+            "Projects/Ruby/Notes.md",
+            "Notes",
+            "Projects/"
+        ));
+        assert!(!target_path_matches(
+            "Ideas/Notes.md",
+            "Notes",
+            "Projects/ru"
+        ));
+        assert!(target_path_matches("Ideas/Notes.md", "Notes", "notes"));
+    }
+
+    #[test]
+    fn paragraph_targets_find_and_append_block_ids() {
+        let content = "# Heading\n\nFirst paragraph\ncontinued ^existing\n\nSecond paragraph\n";
+        let targets = paragraph_targets(content, "Note.md");
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0].start_line, 3);
+        assert_eq!(targets[0].end_line, 4);
+        assert_eq!(targets[0].block_id.as_deref(), Some("existing"));
+        assert_eq!(targets[1].preview, "Second paragraph");
+        let updated = append_block_id(content, targets[1].end_line, "generated").unwrap();
+        assert!(updated.contains("Second paragraph ^generated"));
+        assert_eq!(anchor_line(&updated, "^generated"), Some(6));
+    }
+
+    #[test]
+    fn link_picker_preserves_search_focus_and_inserts_keyboard_and_mouse_choices() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Source.md"), "before café after").unwrap();
+        fs::write(
+            root.path().join("Target.md"),
+            "# Heading\n\nParagraph ^block-id\n\nAnother paragraph",
+        )
+        .unwrap();
+        fs::write(root.path().join("Tangent.md"), "# Another note").unwrap();
+        let mut app = RubyApp::from_root(
+            root.path().to_owned(),
+            Settings {
+                auto_save: false,
+                ..Settings::default()
+            },
+        );
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let p = palette(app.settings.theme, app.settings.ui_scale);
+        let frame = |app: &mut RubyApp, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(920.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.source_editor(ui, &p),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        let pointer = |pos, button, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let text_position = |output: &egui::FullOutput, label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(label) => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("could not find {label:?} in draw output"))
+        };
+        let start_picker = |app: &mut RubyApp| {
+            let tab = &app.tabs[0];
+            app.link_picker = Some(LinkPicker {
+                source_path: tab.path.clone(),
+                source_revision: blake3::hash(tab.buffer.as_bytes()),
+                selection: 7..11,
+                label: "café".into(),
+                query: String::new(),
+                selected_note: None,
+                match_index: 0,
+                focus_search: true,
+            });
+        };
+        start_picker(&mut app);
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::Text("Ta".into())]);
+        let search_focus = ctx.memory(|memory| memory.focused()).unwrap();
+        frame(&mut app, key(Key::ArrowDown));
+        assert_eq!(app.link_picker.as_ref().unwrap().match_index, 1);
+        assert!(ctx.memory(|memory| memory.has_focus(search_focus)));
+        frame(&mut app, vec![egui::Event::Text("rg".into())]);
+        assert_eq!(app.link_picker.as_ref().unwrap().query, "Targ");
+        frame(&mut app, key(Key::Enter));
+        assert_eq!(app.link_picker.as_ref().unwrap().query, "Target.md");
+        assert!(ctx.memory(|memory| memory.has_focus(search_focus)));
+        frame(&mut app, vec![egui::Event::Text("#Hea".into())]);
+        assert_eq!(app.link_picker.as_ref().unwrap().query, "Target.md#Hea");
+        frame(&mut app, key(Key::ArrowDown));
+        assert_eq!(app.link_picker.as_ref().unwrap().match_index, 1);
+        frame(&mut app, key(Key::Enter));
+        assert!(app.link_picker.is_none());
+        assert_eq!(
+            app.tabs[0].buffer,
+            "before [[Target.md#Heading|café]] after"
+        );
+        assert!(!ctx.memory(|memory| memory.has_focus(search_focus)));
+
+        app.tabs[0].buffer = "before café after".into();
+        start_picker(&mut app);
+        frame(&mut app, vec![]);
+        let result = frame(&mut app, vec![egui::Event::Text("Targ".into())]);
+        let pos = text_position(&result, "Heading  ·  Target.md");
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, true));
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, false));
+        assert_eq!(app.link_picker.as_ref().unwrap().query, "Target.md");
+        let result = frame(&mut app, vec![]);
+        let pos = text_position(&result, "Link to note");
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, true));
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, false));
+        assert!(app.link_picker.is_none());
+        assert_eq!(app.tabs[0].buffer, "before [[Target.md|café]] after");
+
+        let result = frame(&mut app, vec![]);
+        let pos = text_position(&result, "before");
+        frame(&mut app, pointer(pos, egui::PointerButton::Secondary, true));
+        frame(
+            &mut app,
+            pointer(pos, egui::PointerButton::Secondary, false),
+        );
+        let result = frame(&mut app, vec![]);
+        let pos = text_position(&result, "Add link");
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, true));
+        frame(&mut app, pointer(pos, egui::PointerButton::Primary, false));
+        assert!(app.tabs[0].buffer.contains("[[Target note|Display text]]"));
+        assert!(app.link_picker.is_some());
+
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::Text("Targ".into())]);
+        frame(&mut app, key(Key::Enter));
+        frame(
+            &mut app,
+            vec![egui::Event::Text("#Another paragraph".into())],
+        );
+        frame(&mut app, key(Key::ArrowDown));
+        frame(&mut app, key(Key::Enter));
+        assert!(app.link_picker.is_none());
+        assert!(!app.tabs[0].buffer.contains("[[Target note|Display text]]"));
+        let target = fs::read_to_string(root.path().join("Target.md")).unwrap();
+        let id = parse_block_id(target.lines().last().unwrap()).unwrap();
+        assert!(app.tabs[0].buffer.contains(&format!("[[Target.md#^{id}]]")));
+        app.open_note(&format!("Target.md#^{id}"));
+        assert_eq!(app.tabs[app.active_tab].scroll_to_line, Some(5));
+    }
+
+    #[test]
+    fn opening_reader_link_preserves_view_and_consumes_anchor_jump() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Source.md"), "[[Target.md#Heading]]").unwrap();
+        fs::write(
+            root.path().join("Target.md"),
+            "# Introduction\n\nText\n\n# Heading\n\nTarget paragraph",
+        )
+        .unwrap();
+        let mut app = RubyApp::from_root(root.path().to_owned(), Settings::default());
+        app.main_view = ViewMode::Reading;
+        app.open_note("Target.md#Heading");
+        assert_eq!(app.main_view, ViewMode::Reading);
+        assert_eq!(app.tabs[app.active_tab].scroll_to_line, Some(5));
+
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(920.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.reading_view(ui, &palette(app.settings.theme, app.settings.ui_scale)),
+        );
+        output.textures_delta.clear();
+        assert!(matches!(app.main_view, ViewMode::Reading));
+        assert_eq!(app.tabs[app.active_tab].scroll_to_line, None);
+    }
 
     #[test]
     fn review_waits_for_unsaved_human_work() {

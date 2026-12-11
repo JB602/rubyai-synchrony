@@ -39,6 +39,7 @@ pub enum Inline {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
+    pub line: usize,
     pub kind: BlockKind,
 }
 
@@ -94,7 +95,13 @@ pub enum MarkdownAction {
 
 impl Document {
     pub fn parse(source: &str) -> Self {
-        let source = strip_frontmatter(source);
+        let source_without_frontmatter = strip_frontmatter(source);
+        let prefix_len = source.len() - source_without_frontmatter.len();
+        let line_offset = source[..prefix_len]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count();
+        let source = source_without_frontmatter;
         let mut doc = Self::default();
         let lines: Vec<&str> = source.lines().collect();
         let mut i = 0;
@@ -102,6 +109,7 @@ impl Document {
         while i < lines.len() {
             let raw = lines[i];
             let line = raw.trim();
+            let block_line = line_offset + i + 1;
 
             if line.is_empty() {
                 i += 1;
@@ -118,6 +126,7 @@ impl Document {
                     i += 1;
                 }
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Code {
                         language,
                         source: code.join("\n"),
@@ -131,6 +140,7 @@ impl Document {
                 let inlines = parse_inlines(text);
                 doc.headings.push((level, plain_text(&inlines)));
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Heading(level, inlines),
                 });
                 i += 1;
@@ -139,6 +149,7 @@ impl Document {
 
             if is_rule(line) {
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Rule,
                 });
                 i += 1;
@@ -148,6 +159,7 @@ impl Document {
             if let Some((alt, target, vault_relative)) = parse_image(line) {
                 doc.embeds.push(target.clone());
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Image {
                         target,
                         alt,
@@ -178,6 +190,7 @@ impl Document {
                         let inlines = parse_inlines(&joined);
                         collect_inline_metadata(&inlines, &mut doc);
                         doc.blocks.push(Block {
+                            line: block_line,
                             kind: BlockKind::Callout {
                                 title,
                                 body: inlines,
@@ -189,6 +202,7 @@ impl Document {
                 let inlines = parse_inlines(text);
                 collect_inline_metadata(&inlines, &mut doc);
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Quote(inlines),
                 });
                 i += 1;
@@ -205,6 +219,7 @@ impl Document {
                     i += 1;
                 }
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Table { headers, rows },
                 });
                 continue;
@@ -214,6 +229,7 @@ impl Document {
                 let inlines = parse_inlines(body);
                 collect_inline_metadata(&inlines, &mut doc);
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Bullet {
                         depth,
                         body: inlines,
@@ -228,6 +244,7 @@ impl Document {
                 let inlines = parse_inlines(body);
                 collect_inline_metadata(&inlines, &mut doc);
                 doc.blocks.push(Block {
+                    line: block_line,
                     kind: BlockKind::Ordered {
                         depth,
                         number,
@@ -241,6 +258,7 @@ impl Document {
             let inlines = parse_inlines(line);
             collect_inline_metadata(&inlines, &mut doc);
             doc.blocks.push(Block {
+                line: block_line,
                 kind: BlockKind::Paragraph(inlines),
             });
             i += 1;
@@ -374,7 +392,7 @@ pub fn parse_inlines(source: &str) -> Vec<Inline> {
                 flush(&mut out, &mut text);
                 out.push(Inline::WikiLink {
                     label: label.trim().to_owned(),
-                    target: target.split('#').next().unwrap_or(target).trim().to_owned(),
+                    target: target.trim().to_owned(),
                 });
                 i += rest[..end + 2].chars().count();
                 continue;
@@ -601,14 +619,24 @@ pub fn render(
     vault: Option<&crate::vault::Vault>,
     source_path: &str,
     reader_font_size: f32,
+    jump: Option<usize>,
 ) -> Vec<MarkdownAction> {
     let reader_scale = reader_font_size.clamp(10.0, 32.0) / 16.0;
     let scaled = |base: f32| base * reader_scale;
     let doc = Document::parse(source);
     let mut actions = Vec::new();
+    let target_block = jump.and_then(|line| {
+        doc.blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.line <= line)
+            .map(|(index, _)| index)
+            .next_back()
+    });
     ui.add_space(6.0);
 
     for (block_index, block) in doc.blocks.iter().enumerate() {
+        let block_top = ui.cursor().top();
         match &block.kind {
             BlockKind::Heading(level, inlines) => {
                 let size = scaled(match level {
@@ -893,6 +921,13 @@ pub fn render(
                 ui.add_space(7.0);
             }
         }
+        if target_block == Some(block_index) {
+            let block_rect = egui::Rect::from_min_max(
+                egui::pos2(ui.min_rect().left(), block_top),
+                egui::pos2(ui.min_rect().right(), ui.cursor().bottom()),
+            );
+            ui.scroll_to_rect(block_rect, Some(egui::Align::Center));
+        }
     }
     ui.add_space(70.0);
     actions
@@ -962,6 +997,11 @@ fn render_texture_image(
             .alt_text(alt)
             .sense(sense),
     );
+    let response = if clickable {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
 
     let handle_size = 18.0;
     let handle_rect = egui::Rect::from_min_max(
@@ -1001,7 +1041,7 @@ fn render_texture_image(
     let resizing = state.drag_start_pointer.is_some();
     ui.ctx()
         .data_mut(|data| data.insert_temp(state_id, state.clone()));
-    if handle.hovered() || resizing || response.hovered() {
+    if handle.hovered() || resizing {
         ui.output_mut(|output| output.cursor_icon = egui::CursorIcon::ResizeNwSe);
         let painter = ui.painter();
         let stroke = Stroke::new(1.5, p.accent);
@@ -1202,6 +1242,7 @@ fn render_inlines(
                             )
                             .sense(egui::Sense::click()),
                         )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(target);
                     if response.clicked() {
                         if is_web_url(target) {
@@ -1219,6 +1260,7 @@ fn render_inlines(
                             )
                             .sense(egui::Sense::click()),
                         )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(format!("Open {target}"));
                     if response.clicked() {
                         actions.push(MarkdownAction::OpenNote(target.clone()));
@@ -1359,12 +1401,20 @@ mod tests {
 
     #[test]
     fn parses_links_tags_and_longest_inline_markers() {
-        let doc =
-            Document::parse("# Hello\n\nA **bold** [[Target|name]] and #ruby/tips with `code`.");
+        let doc = Document::parse(
+            "# Hello\n\nA **bold** [[Target#Section|name]] and #ruby/tips with `code`.",
+        );
         assert_eq!(doc.headings[0], (1, "Hello".to_owned()));
-        assert_eq!(doc.links, vec!["Target"]);
+        assert_eq!(doc.links, vec!["Target#Section"]);
         assert_eq!(doc.tags, vec!["ruby/tips"]);
         assert!(doc.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Paragraph(i) if i.iter().any(|x| matches!(x, Inline::Strong(v) if v == "bold")))));
+    }
+
+    #[test]
+    fn records_source_lines_for_reader_navigation() {
+        let doc = Document::parse("---\ntitle: Example\n---\n# Heading\n\nParagraph");
+        assert_eq!(doc.blocks[0].line, 4);
+        assert_eq!(doc.blocks[1].line, 6);
     }
 
     #[test]

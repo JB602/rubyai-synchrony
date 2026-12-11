@@ -36,6 +36,11 @@ Use a disposable vault for rename, delete, save-failure, or recovery checks.
 Use egui headless events for automated shortcuts. Injecting keys into the live
 desktop can prompt for input permission and deliver them to another window.
 
+In the source editor, choose **Add link** and type in the target field. Use
+Up/Down to highlight a note and Enter to fill in its path. Choose **Link to
+note** to insert a whole-note link, or select a heading or paragraph. Type
+`#` after the note path to filter headings and paragraphs in the same field.
+
 The [installation guide](INSTALL.md) covers native toolchains and the
 headless setup command. Desktop CI builds and runs the tests on Linux,
 Windows x64, and both Apple Silicon and Intel macOS. The tests do not
