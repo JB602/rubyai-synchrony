@@ -95,7 +95,7 @@ struct Tab {
 struct NoteContext {
     backlinks: Vec<(String, String)>,
     outgoing: Vec<(String, String)>,
-    mentions: Vec<(String, String, String)>,
+    mentions: Vec<vault::UnlinkedMention>,
 }
 
 const RIGHT_SIDEBAR_MIN_WIDTH: f32 = 210.0;
@@ -2033,11 +2033,7 @@ impl RubyApp {
         };
         if details {
             value.outgoing = paths(vault.outgoing(&path));
-            value.mentions = vault
-                .unlinked_mentions(&path)
-                .into_iter()
-                .map(|(note, line)| (note.path.clone(), note.title.clone(), line))
-                .collect();
+            value.mentions = vault.unlinked_mentions(&path);
         }
         let value = Rc::new(value);
         self.note_context = Some((key, details, value.clone()));
@@ -2221,17 +2217,21 @@ impl RubyApp {
                                     .color(p.faint),
                             );
                         }
-                        for (mention_path, mention_title, line) in mention_data {
+                        for mention in mention_data {
+                            let detail = format!("line {} · {}", mention.line, mention.snippet);
                             let response = widgets::detail_icon_button(
                                 ui,
                                 widgets::Icon::Search,
-                                mention_title,
-                                line,
+                                &mention.note_title,
+                                &detail,
                                 false,
                                 &p,
                             );
                             if response.clicked() {
-                                self.open_note(mention_path);
+                                self.open_note(&mention.note_path);
+                                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                                    tab.scroll_to_line = Some(mention.line);
+                                }
                             }
                         }
                         ui.add_space(10.0);
