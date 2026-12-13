@@ -64,13 +64,13 @@ pub fn tab(
     pinned: bool,
     p: &Palette,
 ) -> TabResponse {
-    let font = FontId::proportional(13.0);
+    let font = FontId::proportional(p.ui_size(12.5).min(18.0));
     let mut job = egui::text::LayoutJob::simple_singleline(
         title.to_owned(),
         font,
         egui::Color32::PLACEHOLDER,
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(132.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(p.ui_size(132.0).min(160.0));
     let label = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let width = (label.size().x + 66.0).clamp(114.0, 198.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, 35.0), Sense::hover());

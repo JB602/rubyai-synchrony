@@ -431,27 +431,6 @@ fn paint_control(
     }
 }
 
-pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, active: bool, p: &Palette) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-    let hovered = response.hovered();
-    paint_control(ui.painter(), rect.shrink(1.0), &response, active, false, p);
-    let color = if active {
-        p.accent
-    } else if hovered {
-        p.text
-    } else {
-        p.muted
-    };
-    paint_icon(
-        ui.painter(),
-        Rect::from_center_size(rect.center(), Vec2::splat(17.0)),
-        icon,
-        color,
-        1.55,
-    );
-    response.on_hover_text(tooltip)
-}
-
 pub fn small_icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, p: &Palette) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(25.0), Sense::click());
     paint_control(ui.painter(), rect.shrink(1.0), &response, false, false, p);
@@ -466,23 +445,64 @@ pub fn small_icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, p: &Palette) ->
 }
 
 pub fn icon_pill(ui: &mut Ui, icon: Icon, text: &str, active: bool, p: &Palette) -> Response {
-    let max_width = ui.available_width().clamp(0.0, 196.0);
+    pill(
+        ui,
+        icon,
+        text,
+        active,
+        p,
+        p.ui_size(12.5).min(18.0),
+        p.ui_size(27.0).clamp(27.0, 42.0),
+        p.ui_size(196.0).min(320.0),
+    )
+}
+
+pub fn titlebar_pill(ui: &mut Ui, icon: Icon, text: &str, active: bool, p: &Palette) -> Response {
+    pill(
+        ui,
+        icon,
+        text,
+        active,
+        p,
+        p.ui_size(12.5).min(18.0),
+        33.0,
+        220.0,
+    )
+}
+
+fn pill(
+    ui: &mut Ui,
+    icon: Icon,
+    text: &str,
+    active: bool,
+    p: &Palette,
+    font_size: f32,
+    height: f32,
+    max_width: f32,
+) -> Response {
+    let max_width = ui.available_width().clamp(0.0, max_width);
+    let icon_size = (font_size * 1.1).clamp(14.0, 19.0);
+    let side_padding = (height * 0.37).clamp(10.0, 14.0);
+    let gap = (font_size * 0.48).clamp(6.0, 9.0);
+    let text_width = (max_width - 2.0 * side_padding - icon_size - gap).max(0.0);
     let galley = line_galley(
         ui.painter(),
         text,
-        FontId::proportional(12.5),
+        FontId::proportional(font_size),
         p.text,
-        max_width - 36.0,
+        text_width,
     );
-    let width = (galley.size().x + 36.0).min(max_width);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 27.0), Sense::click());
+    let width = (galley.size().x + 2.0 * side_padding + icon_size + gap).min(max_width);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let painter = ui.painter().with_clip_rect(rect);
     paint_control(&painter, rect.shrink(1.0), &response, active, true, p);
-    let icon_size = (width - 4.0).clamp(0.0, 14.0);
     paint_icon(
         &painter,
         Rect::from_center_size(
-            pos2(rect.left() + 14.0_f32.min(width * 0.5), rect.center().y),
+            pos2(
+                rect.left() + (side_padding + icon_size * 0.5).min(width * 0.5),
+                rect.center().y,
+            ),
             Vec2::splat(icon_size),
         ),
         icon,
@@ -492,7 +512,10 @@ pub fn icon_pill(ui: &mut Ui, icon: Icon, text: &str, active: bool, p: &Palette)
     let elided = galley.elided || width < 36.0;
     if width >= 36.0 {
         painter.galley(
-            pos2(rect.left() + 26.0, rect.center().y - galley.size().y / 2.0),
+            pos2(
+                rect.left() + side_padding + icon_size + gap,
+                rect.center().y - galley.size().y / 2.0,
+            ),
             galley,
             p.text,
         );
@@ -1193,7 +1216,7 @@ pub fn brand(ui: &mut Ui, p: &Palette, compact: bool) {
         if compact {
             ui.label(
                 RichText::new(PRODUCT_MARK)
-                    .size(p.ui_size(16.0))
+                    .size(p.ui_size(16.0).min(20.0))
                     .strong()
                     .color(p.text),
             );
@@ -1202,14 +1225,14 @@ pub fn brand(ui: &mut Ui, p: &Palette, compact: bool) {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(
                     RichText::new(PRODUCT_MARK)
-                        .size(p.ui_size(16.5))
+                        .size(p.ui_size(16.5).min(20.0))
                         .strong()
                         .color(p.text),
                 );
                 ui.label(
                     RichText::new(PRODUCT_DESCRIPTOR)
                         .monospace()
-                        .size(p.ui_size(10.0))
+                        .size(p.ui_size(10.0).min(14.0))
                         .color(p.accent),
                 );
             });

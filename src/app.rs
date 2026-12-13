@@ -1330,7 +1330,7 @@ impl RubyApp {
                             .then(|| self.toggle_bookmark());
                         }
                         if ui.available_width() >= 192.0
-                            && widgets::icon_pill(
+                            && widgets::titlebar_pill(
                                 ui,
                                 widgets::Icon::Search,
                                 "Quick switcher",
@@ -2337,37 +2337,21 @@ impl RubyApp {
         self.active_tab = self.active_tab.min(self.tabs.len() - 1);
         let path = self.tabs[self.active_tab].path.clone();
         let title = self.tabs[self.active_tab].title.clone();
-        let folder = path
-            .rsplit_once('/')
-            .map(|(folder, _)| folder)
-            .filter(|folder| !folder.is_empty())
-            .unwrap_or("Vault");
         egui::Frame::new()
             .fill(p.bg)
-            .inner_margin(Margin::symmetric(15, 9))
+            .inner_margin(Margin::symmetric(15, 4))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
                     let title_width = (ui.available_width() - 194.0).max(1.0);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(title_width, 47.0),
-                        Layout::top_down(Align::Min),
+                        egui::vec2(title_width, 33.0),
+                        Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.set_max_width(title_width);
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(folder)
-                                        .size(p.ui_size(11.0))
-                                        .monospace()
-                                        .color(p.muted),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&path);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&title)
-                                        .size(p.ui_size(22.0))
+                                        .size(p.ui_size(19.0).min(22.0))
                                         .strong()
                                         .color(p.text),
                                 )
@@ -2376,46 +2360,59 @@ impl RubyApp {
                             .on_hover_text(&path);
                         },
                     );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        for (mode, icon, label) in [
-                            (ViewMode::Split, widgets::Icon::Split, "Split view"),
-                            (ViewMode::Reading, widgets::Icon::Book, "Reading view"),
-                            (ViewMode::Source, widgets::Icon::Pencil, "Source editor"),
-                        ] {
-                            if widgets::icon_button(ui, icon, label, self.main_view == mode, p)
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 33.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            for (mode, icon, label) in [
+                                (ViewMode::Split, widgets::Icon::Split, "Split view"),
+                                (ViewMode::Reading, widgets::Icon::Book, "Reading view"),
+                                (ViewMode::Source, widgets::Icon::Pencil, "Source editor"),
+                            ] {
+                                if widgets::titlebar_button(
+                                    ui,
+                                    icon,
+                                    label,
+                                    self.main_view == mode,
+                                    p,
+                                )
                                 .clicked()
+                                {
+                                    self.main_view = mode;
+                                }
+                            }
+                            ui.separator();
+                            if widgets::titlebar_button(
+                                ui,
+                                widgets::Icon::Refresh,
+                                "Reload note from disk",
+                                false,
+                                p,
+                            )
+                            .clicked()
                             {
-                                self.main_view = mode;
+                                if let Some(note) = self.vault.as_ref().and_then(|v| v.note(&path))
+                                {
+                                    let tab = &mut self.tabs[self.active_tab];
+                                    tab.buffer.clone_from(&note.content);
+                                    tab.saved.clone_from(&note.content);
+                                    self.status = "Reloaded from disk".to_owned();
+                                }
                             }
-                        }
-                        ui.separator();
-                        if widgets::small_icon_button(
-                            ui,
-                            widgets::Icon::Refresh,
-                            "Reload note from disk",
-                            p,
-                        )
-                        .clicked()
-                        {
-                            if let Some(note) = self.vault.as_ref().and_then(|v| v.note(&path)) {
-                                let tab = &mut self.tabs[self.active_tab];
-                                tab.buffer.clone_from(&note.content);
-                                tab.saved.clone_from(&note.content);
-                                self.status = "Reloaded from disk".to_owned();
+                            if widgets::titlebar_button(
+                                ui,
+                                widgets::Icon::Command,
+                                "Command palette · Ctrl+P",
+                                false,
+                                p,
+                            )
+                            .clicked()
+                            {
+                                self.open_command_palette();
                             }
-                        }
-                        if widgets::small_icon_button(
-                            ui,
-                            widgets::Icon::Command,
-                            "Command palette · Ctrl+P",
-                            p,
-                        )
-                        .clicked()
-                        {
-                            self.open_command_palette();
-                        }
-                    });
+                        },
+                    );
                 });
             });
         workspace::rule(ui, p);
@@ -4667,6 +4664,39 @@ mod tests {
         );
         assert!(!presentation.shapes.is_empty());
         presentation.textures_delta.clear();
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn titlebar_and_action_pills_render_at_supported_ui_scales() {
+        let root = test_root("titlebar-scale");
+        let mut app = RubyApp::from_root(root.clone(), Settings::default());
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440.0, 900.0),
+            )),
+            ..Default::default()
+        };
+
+        for scale in [1.0, 1.4, 2.0] {
+            app.settings.ui_scale = scale;
+            let mut titlebar = ctx.run_ui(input.clone(), |ui| app.titlebar(ui, 0));
+            assert!(!titlebar.shapes.is_empty());
+            titlebar.textures_delta.clear();
+
+            let mut central = ctx.run_ui(input.clone(), |ui| app.central_panel(ui, None));
+            assert!(!central.shapes.is_empty());
+            central.textures_delta.clear();
+
+            let p = palette(app.settings.theme, scale);
+            let mut empty_state = ctx.run_ui(input.clone(), |ui| app.no_note_page(ui, &p));
+            assert!(!empty_state.shapes.is_empty());
+            empty_state.textures_delta.clear();
+        }
 
         let _ = fs::remove_dir_all(root);
     }
