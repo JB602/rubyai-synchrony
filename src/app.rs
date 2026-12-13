@@ -30,8 +30,10 @@ use crate::{
 pub struct Settings {
     pub theme: ThemeMode,
     pub left_sidebar: bool,
+    pub left_sidebar_width: f32,
     pub right_sidebar: bool,
     pub right_sidebar_width: f32,
+    pub vault_states: BTreeMap<String, VaultState>,
     pub auto_save: bool,
     #[cfg(target_os = "linux")]
     pub close_to_tray: bool,
@@ -44,13 +46,31 @@ pub struct Settings {
     pub bookmarks: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VaultState {
+    pub expanded_folders: BTreeSet<String>,
+    pub open_tabs: Vec<OpenTabState>,
+    pub focused_note: Option<String>,
+    pub focused_caret: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenTabState {
+    pub path: String,
+    pub pinned: bool,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
             left_sidebar: true,
+            left_sidebar_width: 240.0,
             right_sidebar: true,
             right_sidebar_width: 240.0,
+            vault_states: BTreeMap::new(),
             auto_save: true,
             #[cfg(target_os = "linux")]
             close_to_tray: true,
@@ -98,8 +118,8 @@ struct NoteContext {
     mentions: Vec<vault::UnlinkedMention>,
 }
 
-const RIGHT_SIDEBAR_MIN_WIDTH: f32 = 210.0;
-const RIGHT_SIDEBAR_MAX_WIDTH: f32 = 420.0;
+const SIDEBAR_MIN_WIDTH: f32 = 210.0;
+const SIDEBAR_MAX_WIDTH: f32 = 420.0;
 
 #[derive(PartialEq, Eq)]
 struct VaultViewKey {
@@ -442,6 +462,8 @@ pub struct RubyApp {
     note_context: Option<(VaultViewKey, bool, Rc<NoteContext>)>,
     graph_data: Option<(VaultViewKey, Rc<vault::GraphData>)>,
     file_tree: Option<FileTreeCache>,
+    tree_scroll_to_focused: bool,
+    restore_caret_pending: bool,
     history: Vec<(String, usize)>,
     history_index: isize,
     focus_search: bool,
@@ -461,10 +483,13 @@ impl RubyApp {
             .clone()
             .or_else(|| std::env::var_os("RUBY_VAULT").map(PathBuf::from))
             .unwrap_or_else(platform::default_vault_path);
-        Self::from_root(root, settings)
+        let app = Self::from_root(root, settings);
+        app.save_settings();
+        app
     }
 
-    fn from_root(root: PathBuf, settings: Settings) -> Self {
+    fn from_root(root: PathBuf, mut settings: Settings) -> Self {
+        let state_key = vault_state_key(&root);
         let opened = match fs::read_dir(&root) {
             Ok(mut entries) => match entries.next() {
                 None => Vault::create_starter_vault(&root),
@@ -476,19 +501,38 @@ impl RubyApp {
             }
             Err(err) => Err(err),
         };
-        let (vault, error, tabs) = match opened {
+        let (vault, error, tabs, expanded_folders, active_tab) = match opened {
             Ok(vault) => {
-                let tabs = vault
-                    .note("Welcome.md")
-                    .or_else(|| vault.notes.values().next())
-                    .map(|n| vec![Tab::new(n.path.clone(), n.content.clone())])
-                    .unwrap_or_default();
-                (Some(vault), None, tabs)
+                let (expanded_folders, open_tabs, focused_note, _) =
+                    restore_vault_state(&mut settings, &vault, &state_key);
+                let mut tabs: Vec<_> = open_tabs
+                    .iter()
+                    .filter_map(|saved| {
+                        vault.note(&saved.path).map(|note| {
+                            let mut tab = Tab::new(note.path.clone(), note.content.clone());
+                            tab.pinned = saved.pinned;
+                            tab
+                        })
+                    })
+                    .collect();
+                if tabs.is_empty()
+                    && let Some(path) = focused_note.as_deref()
+                    && let Some(note) = vault.note(path)
+                {
+                    tabs.push(Tab::new(note.path.clone(), note.content.clone()));
+                }
+                let active_tab = focused_note
+                    .as_deref()
+                    .and_then(|path| tabs.iter().position(|tab| tab.path == path))
+                    .unwrap_or(0);
+                (Some(vault), None, tabs, expanded_folders, active_tab)
             }
             Err(err) => (
                 None,
                 Some(format!("Could not open vault: {err}")),
                 Vec::new(),
+                default_expanded_folders(),
+                0,
             ),
         };
         Self {
@@ -497,17 +541,14 @@ impl RubyApp {
             vault_error: error,
             save_error: None,
             tabs,
-            active_tab: 0,
+            active_tab,
             side_view: SideView::Files,
             main_view: ViewMode::Source,
             show_graph_page: false,
             graph_state: GraphState::default(),
             graph_center: None,
             graph_focus: false,
-            expanded_folders: ["Projects", "Ideas", "Daily", "Templates"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            expanded_folders,
             search_query: String::new(),
             search_results: Vec::new(),
             search_content: true,
@@ -532,6 +573,8 @@ impl RubyApp {
             note_context: None,
             graph_data: None,
             file_tree: None,
+            tree_scroll_to_focused: true,
+            restore_caret_pending: true,
             history: Vec::new(),
             history_index: -1,
             focus_search: false,
@@ -547,6 +590,57 @@ impl RubyApp {
     fn save_settings(&self) {
         if let Err(error) = platform::write_settings(&platform::settings_path(), &self.settings) {
             eprintln!("Could not save RubyAI settings: {error}");
+        }
+    }
+
+    fn persist_vault_state(&mut self) {
+        let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return;
+        };
+        let key = vault_state_key(&root);
+        let focused_note = self.active_path();
+        let open_tabs = self
+            .tabs
+            .iter()
+            .map(|tab| OpenTabState {
+                path: tab.path.clone(),
+                pinned: tab.pinned,
+            })
+            .collect();
+        let state = self.settings.vault_states.entry(key).or_default();
+        state.expanded_folders = self.expanded_folders.clone();
+        if state.focused_note.as_ref() != focused_note.as_ref() {
+            state.focused_caret = None;
+        }
+        state.focused_note = focused_note;
+        state.open_tabs = open_tabs;
+        self.save_settings();
+    }
+
+    fn saved_focused_caret(&self) -> Option<usize> {
+        let root = self.vault.as_ref()?.root.clone();
+        let focused_note = self.active_path()?;
+        let state = self.settings.vault_states.get(&vault_state_key(&root))?;
+        (state.focused_note.as_deref() == Some(focused_note.as_str()))
+            .then_some(state.focused_caret)
+            .flatten()
+    }
+
+    fn persist_focused_caret(&mut self, caret: Option<usize>) {
+        let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return;
+        };
+        let Some(focused_note) = self.active_path() else {
+            return;
+        };
+        let key = vault_state_key(&root);
+        let state = self.settings.vault_states.entry(key).or_default();
+        let changed = state.focused_note.as_deref() != Some(focused_note.as_str())
+            || state.focused_caret != caret;
+        state.focused_note = Some(focused_note);
+        state.focused_caret = caret;
+        if changed {
+            self.save_settings();
         }
     }
 
@@ -595,6 +689,7 @@ impl RubyApp {
         if self.side_view == SideView::Search {
             self.side_view = SideView::Files;
         }
+        self.persist_vault_state();
     }
 
     fn push_history(&mut self) {
@@ -852,6 +947,7 @@ impl RubyApp {
         } else if self.active_tab > index {
             self.active_tab -= 1;
         }
+        self.persist_vault_state();
     }
 
     fn toggle_bookmark(&mut self) {
@@ -890,6 +986,7 @@ impl RubyApp {
                 self.main_view = ViewMode::Source;
                 self.show_graph_page = false;
                 self.status = format!("Opened daily note · {path}");
+                self.persist_vault_state();
             }
             Err(err) => self.status = format!("Could not open daily note: {err}"),
         }
@@ -902,16 +999,35 @@ impl RubyApp {
         }
         match Vault::open(path.clone()) {
             Ok(vault) => {
-                let initial = vault.notes.keys().next().cloned().and_then(|path| {
-                    vault
-                        .note(&path)
-                        .map(|n| Tab::new(n.path.clone(), n.content.clone()))
-                });
-                self.tabs = initial.into_iter().collect();
-                self.active_tab = 0;
+                let state_key = vault_state_key(&vault.root);
+                let (expanded_folders, open_tabs, focused_note, _) =
+                    restore_vault_state(&mut self.settings, &vault, &state_key);
+                self.tabs = open_tabs
+                    .iter()
+                    .filter_map(|saved| {
+                        vault.note(&saved.path).map(|note| {
+                            let mut tab = Tab::new(note.path.clone(), note.content.clone());
+                            tab.pinned = saved.pinned;
+                            tab
+                        })
+                    })
+                    .collect();
+                if self.tabs.is_empty()
+                    && let Some(path) = focused_note.as_deref()
+                    && let Some(note) = vault.note(path)
+                {
+                    self.tabs
+                        .push(Tab::new(note.path.clone(), note.content.clone()));
+                }
+                self.active_tab = focused_note
+                    .as_deref()
+                    .and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
+                    .unwrap_or(0);
+                self.expanded_folders = expanded_folders;
                 self.settings.last_vault = Some(path.clone());
                 self.status = format!("Opened vault {}", path.display());
                 self.vault = Some(vault);
+                self.tree_scroll_to_focused = true;
                 self.note_context = None;
                 self.graph_data = None;
                 self.file_tree = None;
@@ -971,6 +1087,7 @@ impl RubyApp {
                 match vault.create_folder(&rel) {
                     Ok(path) => {
                         self.expanded_folders.insert(path.clone());
+                        self.persist_vault_state();
                         self.status = format!("Created folder {path}");
                     }
                     Err(err) => self.status = format!("Create folder failed: {err}"),
@@ -1124,6 +1241,7 @@ impl RubyApp {
 
     fn process_shortcuts(&mut self, ctx: &egui::Context) {
         let input = ctx.input(|i| i.clone());
+        let previous_active = self.active_path();
         if input.key_pressed(Key::Escape) {
             self.presenting = false;
             self.command_palette = false;
@@ -1233,6 +1351,9 @@ impl RubyApp {
         }
         if input.modifiers.alt && input.key_pressed(Key::ArrowRight) {
             self.navigate_history(1);
+        }
+        if self.active_path() != previous_active {
+            self.persist_vault_state();
         }
     }
 
@@ -1524,10 +1645,14 @@ impl RubyApp {
             return;
         }
         let p = palette(self.settings.theme, self.settings.ui_scale);
-        let width = (root.ctx().content_rect().width() * 0.16).clamp(177.0, 238.0);
-        egui::Panel::left("left-sidebar")
-            .exact_size(width)
-            .resizable(false)
+        let default_width = self
+            .settings
+            .left_sidebar_width
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+        let panel_response = egui::Panel::left("left-sidebar")
+            .default_size(default_width)
+            .size_range(SIDEBAR_MIN_WIDTH..=SIDEBAR_MAX_WIDTH)
+            .resizable(true)
             .frame(
                 egui::Frame::new()
                     .fill(p.panel)
@@ -1545,6 +1670,15 @@ impl RubyApp {
                 SideView::Tags => self.tags_panel(ui, &p),
                 SideView::Bookmarks => self.bookmarks_panel(ui, &p),
             });
+        let width = panel_response
+            .response
+            .rect
+            .width()
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+        if (self.settings.left_sidebar_width - width).abs() >= 0.5 {
+            self.settings.left_sidebar_width = width;
+            self.save_settings();
+        }
     }
 
     fn files_panel(&mut self, ui: &mut Ui, p: &Palette) {
@@ -1600,15 +1734,33 @@ impl RubyApp {
             }
         };
         let active = self.active_path();
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, 25.0, rows.len(), |ui, range| {
-                for row in &rows[range] {
-                    ui.push_id((&row.path, row.kind), |ui| {
-                        self.file_tree_row(ui, row, active.as_deref(), p);
-                    });
-                }
-            });
+        let focus_row = self.tree_scroll_to_focused.then(|| {
+            active.as_deref().and_then(|active| {
+                rows.iter()
+                    .position(|row| row.kind == FileRowKind::Note && row.path == active)
+            })
+        });
+        let row_height = 25.0 + ui.spacing().item_spacing.y;
+        let viewport_height = ui.available_height().max(0.0);
+        let mut tree = ScrollArea::vertical()
+            .id_salt("file-tree")
+            .auto_shrink([false, false]);
+        if let Some(index) = focus_row.flatten() {
+            let offset = (index as f32 * row_height
+                - (viewport_height - row_height).max(0.0) * 0.5)
+                .max(0.0);
+            tree = tree.vertical_scroll_offset(offset);
+        }
+        tree.show_rows(ui, 25.0, rows.len(), |ui, range| {
+            for row in &rows[range] {
+                ui.push_id((&row.path, row.kind), |ui| {
+                    self.file_tree_row(ui, row, active.as_deref(), p);
+                });
+            }
+        });
+        if focus_row.is_some() || active.is_none() {
+            self.tree_scroll_to_focused = false;
+        }
     }
 
     fn file_tree_row(&mut self, ui: &mut Ui, row: &FileRow, active: Option<&str>, p: &Palette) {
@@ -1627,6 +1779,7 @@ impl RubyApp {
                 } else {
                     self.expanded_folders.insert(folder.clone());
                 }
+                self.persist_vault_state();
             }
             response.context_menu(|ui| {
                 if ui.button("New note").clicked() {
@@ -1664,8 +1817,7 @@ impl RubyApp {
                 .and_then(|s| s.to_str())
                 .unwrap_or(note);
             let selected = active == Some(note.as_str());
-            let response =
-                widgets::sidebar_row(ui, widgets::note_icon(title), title, selected, indent, p);
+            let response = widgets::plain_sidebar_row(ui, title, selected, indent, p);
             if response.clicked() {
                 self.open_note(note);
             }
@@ -1708,8 +1860,7 @@ impl RubyApp {
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or(image);
-            widgets::sidebar_row(ui, widgets::Icon::Image, label, false, indent, p)
-                .on_hover_text(image);
+            widgets::plain_sidebar_row(ui, label, false, indent, p).on_hover_text(image);
         }
     }
 
@@ -2063,10 +2214,10 @@ impl RubyApp {
         let default_width = self
             .settings
             .right_sidebar_width
-            .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH);
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
         let panel_response = egui::Panel::right("right-sidebar")
             .default_size(default_width)
-            .size_range(RIGHT_SIDEBAR_MIN_WIDTH..=RIGHT_SIDEBAR_MAX_WIDTH)
+            .size_range(SIDEBAR_MIN_WIDTH..=SIDEBAR_MAX_WIDTH)
             .resizable(true)
             .frame(
                 egui::Frame::new()
@@ -2261,7 +2412,7 @@ impl RubyApp {
             .response
             .rect
             .width()
-            .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH);
+            .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
         if (self.settings.right_sidebar_width - width).abs() >= 0.5 {
             self.settings.right_sidebar_width = width;
             self.save_settings();
@@ -2287,6 +2438,8 @@ impl RubyApp {
 
     fn tab_bar(&mut self, ui: &mut Ui, p: &Palette) {
         let mut close = None;
+        let mut focus_changed = false;
+        let mut tab_state_changed = false;
         egui::Frame::new().fill(p.panel).show(ui, |ui| {
             let width = (ui.available_width() - 37.0).max(0.0);
             ui.horizontal(|ui| {
@@ -2319,6 +2472,7 @@ impl RubyApp {
                                             if response.select.clicked() {
                                                 self.active_tab = index;
                                                 self.show_graph_page = false;
+                                                focus_changed = true;
                                             }
                                             if response.close {
                                                 close = Some(index);
@@ -2333,6 +2487,7 @@ impl RubyApp {
                                                     .clicked()
                                                 {
                                                     tab.pinned = !tab.pinned;
+                                                    tab_state_changed = true;
                                                     ui.close();
                                                 }
                                                 if ui.button("Close tab").clicked() {
@@ -2351,6 +2506,9 @@ impl RubyApp {
                 }
             });
         });
+        if focus_changed || tab_state_changed {
+            self.persist_vault_state();
+        }
         if let Some(index) = close {
             self.close_tab(index);
         }
@@ -2485,18 +2643,27 @@ impl RubyApp {
 
     fn source_editor(&mut self, ui: &mut Ui, p: &Palette, jump: Option<usize>) {
         let link_edit = self.link_picker_bar(ui, p);
-        let tab = &mut self.tabs[self.active_tab];
-        if let Some(action) = crate::source::show(
-            ui,
-            p,
-            &tab.path,
-            &mut tab.buffer,
-            self.settings.readable_width,
-            self.settings.line_numbers,
-            self.settings.editor_font_size,
-            jump,
-            link_edit,
-        ) {
+        let restore_cursor = self
+            .restore_caret_pending
+            .then(|| self.saved_focused_caret())
+            .flatten();
+        let output = {
+            let tab = &mut self.tabs[self.active_tab];
+            crate::source::show(
+                ui,
+                p,
+                &tab.path,
+                &mut tab.buffer,
+                self.settings.readable_width,
+                self.settings.line_numbers,
+                self.settings.editor_font_size,
+                jump,
+                link_edit,
+                restore_cursor,
+            )
+        };
+        self.restore_caret_pending = false;
+        if let Some(action) = output.action {
             match action {
                 crate::source::SourceAction::Jumped(line) => {
                     self.status = format!("Jumped to line {line}");
@@ -2522,6 +2689,7 @@ impl RubyApp {
                     edit,
                 } => {
                     if kind == crate::source::LinkKind::Internal && !edit {
+                        let tab = &self.tabs[self.active_tab];
                         self.link_picker = Some(LinkPicker {
                             source_path: tab.path.clone(),
                             source_revision: blake3::hash(tab.buffer.as_bytes()),
@@ -2546,6 +2714,7 @@ impl RubyApp {
                 }
             }
         }
+        self.persist_focused_caret(output.caret);
     }
 
     fn link_picker_bar(&mut self, ui: &mut Ui, p: &Palette) -> Option<(Range<usize>, String)> {
@@ -4097,6 +4266,94 @@ fn load_settings() -> Settings {
         .unwrap_or_default()
 }
 
+fn default_expanded_folders() -> BTreeSet<String> {
+    ["Projects", "Ideas", "Daily", "Templates"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn vault_state_key(root: &Path) -> String {
+    fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_owned())
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn restore_vault_state(
+    settings: &mut Settings,
+    vault: &Vault,
+    state_key: &str,
+) -> (
+    BTreeSet<String>,
+    Vec<OpenTabState>,
+    Option<String>,
+    Option<usize>,
+) {
+    let is_new = !settings.vault_states.contains_key(state_key);
+    let state = settings
+        .vault_states
+        .entry(state_key.to_owned())
+        .or_default();
+    if is_new {
+        state.expanded_folders = default_expanded_folders();
+    }
+    state
+        .expanded_folders
+        .retain(|folder| vault.folders.iter().any(|path| path == folder));
+    let mut seen_tabs = BTreeSet::new();
+    state
+        .open_tabs
+        .retain(|tab| vault.notes.contains_key(&tab.path) && seen_tabs.insert(tab.path.clone()));
+    let saved_focused_note = state.focused_note.clone();
+    state.focused_note = state
+        .focused_note
+        .as_deref()
+        .filter(|path| vault.notes.contains_key(*path))
+        .map(str::to_owned)
+        .or_else(|| vault.note("Welcome.md").map(|note| note.path.clone()))
+        .or_else(|| vault.notes.keys().next().cloned());
+    if saved_focused_note != state.focused_note {
+        state.focused_caret = None;
+    }
+    if let Some(focused_note) = state.focused_note.as_deref() {
+        let mut parent = Path::new(focused_note).parent();
+        while let Some(folder_path) = parent {
+            if folder_path.as_os_str().is_empty() {
+                break;
+            }
+            let folder = folder_path.to_string_lossy().replace('\\', "/");
+            if vault.folders.iter().any(|path| path == &folder) {
+                state.expanded_folders.insert(folder);
+            }
+            parent = folder_path.parent();
+        }
+    }
+    state.focused_caret = state
+        .focused_note
+        .as_deref()
+        .and_then(|path| vault.note(path))
+        .and_then(|note| {
+            state
+                .focused_caret
+                .map(|caret| caret.min(note.content.chars().count()))
+        });
+    if let Some(focused_note) = state.focused_note.as_deref()
+        && !state.open_tabs.iter().any(|tab| tab.path == focused_note)
+    {
+        state.open_tabs.push(OpenTabState {
+            path: focused_note.to_owned(),
+            pinned: false,
+        });
+    }
+    (
+        state.expanded_folders.clone(),
+        state.open_tabs.clone(),
+        state.focused_note.clone(),
+        state.focused_caret,
+    )
+}
+
 fn tab_modified(path: &str, vault: Option<&Vault>) -> u64 {
     vault.and_then(|v| v.note(path)).map_or(0, |n| n.modified)
 }
@@ -4680,6 +4937,52 @@ mod tests {
                 .outgoing
                 .iter()
                 .any(|(path, _)| path == "Welcome.md")
+        );
+    }
+
+    #[test]
+    fn vault_state_prunes_missing_paths_and_falls_back_to_welcome() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Keep")).unwrap();
+        fs::write(root.path().join("Welcome.md"), "# Welcome").unwrap();
+        fs::write(root.path().join("Keep/Note.md"), "# Note").unwrap();
+        let vault = Vault::open(root.path().to_owned()).unwrap();
+        let key = vault_state_key(root.path());
+        let mut settings = Settings::default();
+        settings.vault_states.insert(
+            key.clone(),
+            VaultState {
+                expanded_folders: ["Keep", "Missing"].into_iter().map(str::to_owned).collect(),
+                open_tabs: vec![
+                    OpenTabState {
+                        path: "Keep/Note.md".to_owned(),
+                        pinned: true,
+                    },
+                    OpenTabState {
+                        path: "Missing.md".to_owned(),
+                        pinned: false,
+                    },
+                ],
+                focused_note: Some("Missing.md".to_owned()),
+                focused_caret: Some(99),
+            },
+        );
+
+        let (expanded, open_tabs, focused, caret) =
+            restore_vault_state(&mut settings, &vault, &key);
+        assert_eq!(expanded.into_iter().collect::<Vec<_>>(), vec!["Keep"]);
+        assert_eq!(focused.as_deref(), Some("Welcome.md"));
+        assert_eq!(open_tabs.len(), 2);
+        assert!(open_tabs.iter().any(|tab| tab.path == "Welcome.md"));
+        assert_eq!(caret, None);
+        assert_eq!(
+            settings.vault_states[&key].focused_note.as_deref(),
+            Some("Welcome.md")
+        );
+        assert!(
+            !settings.vault_states[&key]
+                .expanded_folders
+                .contains("Missing")
         );
     }
 
