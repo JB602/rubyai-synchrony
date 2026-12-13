@@ -30,7 +30,7 @@ RUBY_VAULT="$ruby_demo_dir/vault" XDG_CONFIG_HOME="$ruby_demo_dir/config" \
 ```
 
 The temporary vault and settings remain under `$ruby_demo_dir` for
-inspection. Manually check both themes, a narrow window,
+inspection. Manually check all three themes, a narrow window,
 long tab titles, editor and reading layouts, the graph, and any changed modal.
 Use a disposable vault for rename, delete, save-failure, or recovery checks.
 Use egui headless events for automated shortcuts. Injecting keys into the live

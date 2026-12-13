@@ -1238,7 +1238,7 @@ fn render_inlines(
                     let response = ui
                         .add(
                             egui::Label::new(
-                                RichText::new(label).size(size).color(p.accent).underline(),
+                                RichText::new(label).size(size).color(p.link).underline(),
                             )
                             .sense(egui::Sense::click()),
                         )
@@ -1256,7 +1256,7 @@ fn render_inlines(
                     let response = ui
                         .add(
                             egui::Label::new(
-                                RichText::new(label).size(size).color(p.accent).underline(),
+                                RichText::new(label).size(size).color(p.link).underline(),
                             )
                             .sense(egui::Sense::click()),
                         )
