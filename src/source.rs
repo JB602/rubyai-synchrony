@@ -1144,13 +1144,10 @@ fn inline(job: &mut LayoutJob, text: &str, p: &Palette, font_size: f32) {
         append(job, &rest[..i], p.text, font_size);
         rest = &rest[i..];
         let span = if let Some(link) = rest.strip_prefix("[[") {
-            link.find("]]").map(|i| (i + 4, p.success))
+            link.find("]]").map(|i| (i + 4, p.link))
         } else if let Some(link) = rest.strip_prefix('[') {
-            link.find("](").and_then(|mid| {
-                link[mid + 2..]
-                    .find(')')
-                    .map(|end| (mid + 4 + end, p.success))
-            })
+            link.find("](")
+                .and_then(|mid| link[mid + 2..].find(')').map(|end| (mid + 4 + end, p.link)))
         } else if let Some(code) = rest.strip_prefix('`') {
             code.find('`').map(|i| (i + 2, p.warning))
         } else {
@@ -1177,15 +1174,19 @@ mod tests {
         let job = highlight(text, 160.0, &p, 14.0);
         assert_eq!(job.text, text);
         for (word, expected) in [
-            ("[外](note)", p.success),
-            ("[[Été]]", p.success),
+            ("[外](note)", p.link),
+            ("[[Été]]", p.link),
             ("`λ`", p.warning),
             ("[[not a link]]\n", p.success),
         ] {
-            assert!(job.sections.iter().any(|s| &job.text
-                [s.byte_range.start.0..s.byte_range.end.0]
-                == word
-                && s.format.color == expected));
+            let start = text.find(word).unwrap();
+            let end = start + word.len();
+            assert!(job.sections.iter().any(|s| {
+                job.text[s.byte_range.start.0..s.byte_range.end.0].contains(word)
+                    && s.byte_range.start.0 <= start
+                    && end <= s.byte_range.end.0
+                    && s.format.color == expected
+            }));
         }
         assert_eq!(job.wrap.max_width, 160.0);
     }

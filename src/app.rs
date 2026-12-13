@@ -8,8 +8,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Key, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit,
-    TextStyle, Ui, Vec2,
+    self, Align, Align2, Key, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit, TextStyle,
+    Ui, Vec2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -3606,6 +3606,18 @@ impl RubyApp {
                             self.settings.theme = ThemeMode::Light;
                             changed = true;
                         }
+                        if widgets::icon_pill(
+                            ui,
+                            widgets::Icon::Palette,
+                            "Papaya Slate",
+                            self.settings.theme == ThemeMode::PapayaSlate,
+                            p,
+                        )
+                        .clicked()
+                        {
+                            self.settings.theme = ThemeMode::PapayaSlate;
+                            changed = true;
+                        }
                     });
                     changed |= ui
                         .checkbox(&mut self.settings.left_sidebar, "Show left sidebar")
@@ -3799,7 +3811,7 @@ impl RubyApp {
                 .collapsible(false)
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                    ui.label(RichText::new(error).color(error_palette.negative));
                     if widgets::icon_pill(
                         ui,
                         widgets::Icon::Folder,
@@ -4611,6 +4623,11 @@ mod tests {
         assert!(matches!(app.main_view, ViewMode::Split));
         assert!(!split.shapes.is_empty());
         split.textures_delta.clear();
+
+        app.settings.theme = ThemeMode::PapayaSlate;
+        let mut papaya = ctx.run_ui(input.clone(), |ui| app.draw(ui));
+        assert!(!papaya.shapes.is_empty());
+        papaya.textures_delta.clear();
 
         app.settings.theme = ThemeMode::Dark;
         let mut graph = ctx.run_ui(shortcut(&input, Key::G, true), |ui| app.draw(ui));

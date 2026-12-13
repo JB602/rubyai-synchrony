@@ -10,6 +10,7 @@ pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+    PapayaSlate,
 }
 
 pub const WINDOW_SHADOW: egui::Shadow = egui::Shadow {
@@ -39,6 +40,11 @@ pub struct Palette {
     pub border: Color32,
     pub success: Color32,
     pub warning: Color32,
+    pub link: Color32,
+    pub negative: Color32,
+    pub selection_bg: Color32,
+    pub selection_text: Color32,
+    pub active_foreground: Color32,
 }
 
 impl Palette {
@@ -58,6 +64,11 @@ impl Palette {
             border: Color32::from_rgb(59, 65, 65),
             success: Color32::from_rgb(121, 202, 182),
             warning: Color32::from_rgb(222, 175, 108),
+            link: Color32::from_rgb(255, 119, 115),
+            negative: Color32::from_rgb(255, 119, 115),
+            selection_bg: Color32::from_rgb(67, 39, 43),
+            selection_text: Color32::from_rgb(255, 119, 115),
+            active_foreground: Color32::from_rgb(255, 119, 115),
         }
     }
 
@@ -77,6 +88,36 @@ impl Palette {
             border: Color32::from_rgb(197, 208, 205),
             success: Color32::from_rgb(45, 108, 100),
             warning: Color32::from_rgb(131, 84, 29),
+            link: Color32::from_rgb(170, 42, 58),
+            negative: Color32::from_rgb(170, 42, 58),
+            selection_bg: Color32::from_rgb(247, 220, 223),
+            selection_text: Color32::from_rgb(170, 42, 58),
+            active_foreground: Color32::from_rgb(170, 42, 58),
+        }
+    }
+
+    pub fn papaya_slate() -> Self {
+        Self {
+            ui_scale: 1.0,
+            bg: Color32::from_rgb(44, 55, 70),
+            panel: Color32::from_rgb(49, 61, 78),
+            panel_alt: Color32::from_rgb(39, 49, 63),
+            // A quiet slate fill keeps hover states from turning the interface orange.
+            hover: Color32::from_rgb(57, 68, 84),
+            active: Color32::from_rgb(67, 82, 103),
+            text: Color32::from_rgb(233, 229, 223),
+            muted: Color32::from_rgb(185, 180, 172),
+            faint: Color32::from_rgb(139, 136, 131),
+            accent: Color32::from_rgb(255, 128, 0),
+            accent_soft: Color32::from_rgba_unmultiplied(255, 128, 0, 42),
+            border: Color32::from_rgb(82, 96, 116),
+            success: Color32::from_rgb(168, 206, 147),
+            warning: Color32::from_rgb(233, 196, 106),
+            link: Color32::from_rgb(255, 166, 77),
+            negative: Color32::from_rgb(242, 139, 112),
+            selection_bg: Color32::from_rgb(189, 91, 0),
+            selection_text: Color32::WHITE,
+            active_foreground: Color32::from_rgb(255, 160, 64),
         }
     }
 
@@ -108,6 +149,7 @@ pub fn palette(mode: ThemeMode, ui_scale: f32) -> Palette {
     let mut palette = match mode {
         ThemeMode::Dark => Palette::dark(),
         ThemeMode::Light => Palette::light(),
+        ThemeMode::PapayaSlate => Palette::papaya_slate(),
     };
     palette.ui_scale = ui_scale.clamp(0.75, 2.0);
     palette
@@ -121,7 +163,7 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode, ui_scale: f32) {
     style.spacing.menu_margin = egui::Margin::same(6);
     style.spacing.indent = 18.0;
     style.visuals = match mode {
-        ThemeMode::Dark => Visuals::dark(),
+        ThemeMode::Dark | ThemeMode::PapayaSlate => Visuals::dark(),
         ThemeMode::Light => Visuals::light(),
     };
 
@@ -130,11 +172,11 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode, ui_scale: f32) {
     v.window_fill = p.panel;
     v.extreme_bg_color = p.bg;
     v.faint_bg_color = p.panel_alt;
-    v.hyperlink_color = p.accent;
+    v.hyperlink_color = p.link;
     v.warn_fg_color = p.warning;
-    v.error_fg_color = p.accent;
-    v.selection.bg_fill = p.active;
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    v.error_fg_color = p.negative;
+    v.selection.bg_fill = p.selection_bg;
+    v.selection.stroke = Stroke::new(1.0, p.selection_text);
     v.window_corner_radius = CornerRadius::same(6);
     v.menu_corner_radius = CornerRadius::same(2);
     v.window_stroke = Stroke::new(1.0, p.border);
@@ -147,7 +189,7 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode, ui_scale: f32) {
     v.widgets.inactive.bg_fill = p.panel_alt;
     v.widgets.inactive.weak_bg_fill = p.panel_alt;
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, p.border);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.muted);
     v.widgets.hovered.bg_fill = p.hover;
     v.widgets.hovered.weak_bg_fill = p.hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.faint);
@@ -155,7 +197,7 @@ pub fn configure(ui: &mut Ui, mode: ThemeMode, ui_scale: f32) {
     v.widgets.active.bg_fill = p.active;
     v.widgets.active.weak_bg_fill = p.active;
     v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, p.text);
+    v.widgets.active.fg_stroke = Stroke::new(1.0, p.active_foreground);
     v.widgets.open = v.widgets.active;
     for widget in [
         &mut v.widgets.noninteractive,
@@ -300,6 +342,32 @@ pub fn paint_ascii_texture(painter: &Painter, rect: Rect, ink: Color32) {
                     ink,
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn papaya_slate_uses_the_reference_anchor_colors() {
+        let p = palette(ThemeMode::PapayaSlate, 1.0);
+        assert_eq!(p.bg, Color32::from_rgb(44, 55, 70));
+        assert_eq!(p.panel, Color32::from_rgb(49, 61, 78));
+        assert_eq!(p.panel_alt, Color32::from_rgb(39, 49, 63));
+        assert_eq!(p.accent, Color32::from_rgb(255, 128, 0));
+        assert_eq!(p.link, Color32::from_rgb(255, 166, 77));
+        assert_eq!(p.selection_bg, Color32::from_rgb(189, 91, 0));
+        assert_eq!(p.selection_text, Color32::WHITE);
+        assert_eq!(p.text, Color32::from_rgb(233, 229, 223));
+    }
+
+    #[test]
+    fn palette_scale_is_shared_by_all_theme_modes() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::PapayaSlate] {
+            assert_eq!(palette(mode, 2.5).ui_scale, 2.0);
+            assert_eq!(palette(mode, 0.1).ui_scale, 0.75);
         }
     }
 }

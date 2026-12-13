@@ -58,6 +58,7 @@ pub enum Icon {
     Command,
     Calendar,
     Play,
+    Palette,
     Sun,
     Moon,
 }
@@ -327,6 +328,27 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 color,
                 Stroke::NONE,
             ));
+        }
+        Icon::Palette => {
+            closed(&[
+                (4.0, 12.0),
+                (5.0, 8.0),
+                (8.0, 5.0),
+                (12.0, 4.0),
+                (16.0, 5.0),
+                (19.0, 8.0),
+                (20.0, 12.0),
+                (18.0, 14.0),
+                (15.0, 14.0),
+                (14.0, 16.0),
+                (14.0, 19.0),
+                (10.0, 20.0),
+                (7.0, 18.0),
+                (5.0, 15.0),
+            ]);
+            for (x, y) in [(8.0, 9.0), (12.0, 7.0), (16.0, 9.0), (9.0, 13.0)] {
+                painter.circle_filled(point(x, y), width * 1.2, color);
+            }
         }
         Icon::Sun => {
             circle(12.0, 12.0, 4.0);
