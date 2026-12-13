@@ -552,7 +552,8 @@ pub fn detail_icon_button(
     p: &Palette,
 ) -> Response {
     let width = ui.available_width().max(0.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    let row_height = p.ui_size(44.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::click());
     let painter = ui.painter().with_clip_rect(rect);
     paint_control(
         &painter,
@@ -571,7 +572,10 @@ pub fn detail_icon_button(
     );
     let mut elided = width < 40.0;
     if !elided {
-        for (text, color, size, y) in [(title, p.text, 12.0, 13.0), (detail, p.muted, 11.0, 30.0)] {
+        for (text, color, size, y) in [
+            (title, p.text, p.ui_size(12.0), p.ui_size(13.0)),
+            (detail, p.muted, p.ui_size(11.0), p.ui_size(30.0)),
+        ] {
             let line = line_galley(
                 &painter,
                 text,
@@ -1437,11 +1441,40 @@ pub fn metadata_grid(ui: &mut Ui, properties: &[(String, String)], p: &Palette) 
         return;
     }
     for (key, value) in properties {
-        ui.horizontal(|ui| {
-            ui.set_min_width(72.0);
-            ui.label(RichText::new(key).size(p.ui_size(12.0)).color(p.faint));
-            ui.label(RichText::new(value).size(p.ui_size(12.0)).color(p.muted));
-        });
+        let row_width = ui.available_width().max(1.0);
+        ui.allocate_ui_with_layout(
+            Vec2::new(row_width, 24.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(72.0, 24.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(key).size(p.ui_size(12.0)).color(p.faint),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.add_space(8.0);
+                let value_width = ui.available_width().max(1.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(value_width, 24.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(value).size(p.ui_size(12.0)).color(p.muted),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(value);
+                    },
+                );
+            },
+        );
     }
 }
 

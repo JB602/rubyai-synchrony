@@ -32,6 +32,14 @@ pub struct SearchHit {
     pub score: i32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnlinkedMention {
+    pub note_path: String,
+    pub note_title: String,
+    pub line: usize,
+    pub snippet: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct GraphNode {
     pub path: String,
@@ -392,7 +400,7 @@ impl Vault {
         result
     }
 
-    pub fn unlinked_mentions(&self, path: &str) -> Vec<(&Note, String)> {
+    pub fn unlinked_mentions(&self, path: &str) -> Vec<UnlinkedMention> {
         let Some(note) = self.note(path) else {
             return Vec::new();
         };
@@ -400,25 +408,84 @@ impl Vault {
         if needle.len() < 3 {
             return Vec::new();
         }
-        let linked: BTreeSet<String> = self
-            .backlinks(path)
-            .into_iter()
-            .map(|n| n.path.clone())
-            .collect();
-        self.notes
-            .values()
-            .filter(|n| n.path != normalize_key(path) && !linked.contains(&n.path))
-            .filter_map(|n| {
-                for line in n.content.lines() {
-                    if line.to_lowercase().contains(&needle)
-                        && !line.contains(&format!("[[{}", note.title))
-                    {
-                        return Some((n, line.trim().chars().take(150).collect()));
-                    }
+        let target_key = normalize_key(path);
+        let mut mentions = Vec::new();
+        for source in self.notes.values() {
+            if source.path == target_key {
+                continue;
+            }
+            let document = Document::parse(&source.content);
+            for block in document.blocks {
+                let Some(text) = self.searchable_block_text(&block.kind) else {
+                    continue;
+                };
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !contains_word_phrase(&text, &needle) {
+                    continue;
                 }
-                None
-            })
-            .collect()
+                let snippet = if text.len() > 150 {
+                    format!("{}…", &text[..safe_char_boundary(&text, 150)])
+                } else {
+                    text
+                };
+                mentions.push(UnlinkedMention {
+                    note_path: source.path.clone(),
+                    note_title: source.title.clone(),
+                    line: block.line,
+                    snippet,
+                });
+            }
+        }
+        mentions.sort_by(|a, b| {
+            a.note_title
+                .cmp(&b.note_title)
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.note_path.cmp(&b.note_path))
+        });
+        mentions.truncate(250);
+        mentions
+    }
+
+    fn searchable_block_text(&self, block: &markdown::BlockKind) -> Option<String> {
+        use markdown::{BlockKind, Inline};
+
+        let inlines = |items: &[Inline]| {
+            items
+                .iter()
+                .filter_map(|inline| match inline {
+                    Inline::Text(value)
+                    | Inline::Strong(value)
+                    | Inline::Emphasis(value)
+                    | Inline::Strike(value)
+                    | Inline::Highlight(value)
+                    | Inline::Tag(value) => Some(value.as_str()),
+                    Inline::Code(_)
+                    | Inline::Image { .. }
+                    | Inline::LinkedImage { .. }
+                    | Inline::Link { .. }
+                    | Inline::WikiLink { .. } => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        match block {
+            BlockKind::Heading(_, items)
+            | BlockKind::Paragraph(items)
+            | BlockKind::Quote(items)
+            | BlockKind::Bullet { body: items, .. }
+            | BlockKind::Ordered { body: items, .. } => Some(inlines(items)),
+            BlockKind::Callout { title, body } => Some(format!("{} {}", title, inlines(body))),
+            BlockKind::Table { headers, rows } => Some(
+                headers
+                    .iter()
+                    .chain(rows.iter().flat_map(|row| row.iter()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            BlockKind::Code { .. } | BlockKind::Rule | BlockKind::Image { .. } => None,
+        }
     }
 
     pub fn search(&self, query: &str, include_content: bool) -> Vec<SearchHit> {
@@ -868,6 +935,18 @@ fn safe_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
+fn contains_word_phrase(text: &str, needle: &str) -> bool {
+    let text = text.to_lowercase();
+    let needle = needle.to_lowercase();
+    text.match_indices(&needle).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let end = start + needle.len();
+        let after = text[end..].chars().next();
+        !before.is_some_and(|character| character.is_alphanumeric() || character == '_')
+            && !after.is_some_and(|character| character.is_alphanumeric() || character == '_')
+    })
+}
+
 fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let file_name = path
         .file_name()
@@ -1005,6 +1084,53 @@ mod tests {
         assert_eq!(vault.revision(), unchanged_revision);
 
         let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn unlinked_mentions_search_prose_and_headings_with_source_lines() {
+        let (path, mut vault) = temp_vault();
+        vault.save_note("Target.md", "# Codex Engine\n").unwrap();
+        vault
+            .save_note(
+                "Source.md",
+                "---\ntitle: Codex Engine\n---\n\ncodex engines are not a match\n\n# Codex Engine\n\n`Codex Engine`\n\n```text\nCodex Engine\n```\n\n[Codex Engine](Target.md)\n\nThe Codex Engine appears in prose.\n",
+            )
+            .unwrap();
+
+        let mentions = vault.unlinked_mentions("Target.md");
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions
+                .iter()
+                .map(|mention| mention.line)
+                .collect::<Vec<_>>(),
+            vec![7, 17]
+        );
+        assert!(
+            mentions
+                .iter()
+                .all(|mention| mention.note_path == "Source.md")
+        );
+        assert!(!mentions.iter().any(|mention| mention.line == 2));
+        assert!(!mentions.iter().any(|mention| mention.line == 12));
+        assert!(!mentions.iter().any(|mention| mention.line == 15));
+        let _ = fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn unlinked_mentions_require_word_boundaries() {
+        assert!(contains_word_phrase(
+            "The Codex Engine is here",
+            "codex engine"
+        ));
+        assert!(!contains_word_phrase(
+            "The Codex Engines are here",
+            "codex engine"
+        ));
+        assert!(!contains_word_phrase(
+            "MyCodex Engine is here",
+            "codex engine"
+        ));
     }
 
     #[test]
