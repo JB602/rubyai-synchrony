@@ -31,6 +31,7 @@ pub struct Settings {
     pub theme: ThemeMode,
     pub left_sidebar: bool,
     pub right_sidebar: bool,
+    pub right_sidebar_width: f32,
     pub auto_save: bool,
     #[cfg(target_os = "linux")]
     pub close_to_tray: bool,
@@ -49,6 +50,7 @@ impl Default for Settings {
             theme: ThemeMode::Dark,
             left_sidebar: true,
             right_sidebar: true,
+            right_sidebar_width: 240.0,
             auto_save: true,
             #[cfg(target_os = "linux")]
             close_to_tray: true,
@@ -95,6 +97,9 @@ struct NoteContext {
     outgoing: Vec<(String, String)>,
     mentions: Vec<(String, String, String)>,
 }
+
+const RIGHT_SIDEBAR_MIN_WIDTH: f32 = 210.0;
+const RIGHT_SIDEBAR_MAX_WIDTH: f32 = 420.0;
 
 #[derive(PartialEq, Eq)]
 struct VaultViewKey {
@@ -442,6 +447,8 @@ pub struct RubyApp {
     focus_search: bool,
     focus_palette: bool,
     focus_switcher: bool,
+    reader_scroll_to_line: Option<usize>,
+    reader_scroll_offset: Option<f32>,
     presenting: bool,
     slide_index: usize,
 }
@@ -530,6 +537,8 @@ impl RubyApp {
             focus_search: false,
             focus_palette: false,
             focus_switcher: false,
+            reader_scroll_to_line: None,
+            reader_scroll_offset: None,
             presenting: false,
             slide_index: 0,
         }
@@ -2055,10 +2064,14 @@ impl RubyApp {
         }
         let context = self.cached_note_context().unwrap_or_default();
         let p = palette(self.settings.theme, self.settings.ui_scale);
-        let width = (root.ctx().content_rect().width() * 0.19).clamp(210.0, 275.0);
-        egui::Panel::right("right-sidebar")
-            .exact_size(width)
-            .resizable(false)
+        let default_width = self
+            .settings
+            .right_sidebar_width
+            .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH);
+        let panel_response = egui::Panel::right("right-sidebar")
+            .default_size(default_width)
+            .size_range(RIGHT_SIDEBAR_MIN_WIDTH..=RIGHT_SIDEBAR_MAX_WIDTH)
+            .resizable(true)
             .frame(
                 egui::Frame::new()
                     .fill(p.panel)
@@ -2129,16 +2142,21 @@ impl RubyApp {
                                     .color(p.faint),
                             );
                         }
-                        for (level, heading) in &doc.headings {
-                            ui.horizontal(|ui| {
-                                ui.add_space((*level as f32 - 1.0) * 10.0);
-                                ui.label(RichText::new("§").size(p.ui_size(10.5)).color(p.accent));
-                                ui.label(
-                                    RichText::new(heading)
-                                        .size(p.ui_size(12.0))
-                                        .color(if *level == 1 { p.text } else { p.muted }),
-                                );
-                            });
+                        let mut heading_index = 0;
+                        for block in &doc.blocks {
+                            let markdown::BlockKind::Heading(level, _) = &block.kind else {
+                                continue;
+                            };
+                            let Some((_, heading)) = doc.headings.get(heading_index) else {
+                                break;
+                            };
+                            heading_index += 1;
+                            if widgets::outline_row(ui, heading, *level, &p).clicked() {
+                                self.show_graph_page = false;
+                                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                                    tab.scroll_to_line = Some(block.line);
+                                }
+                            }
                         }
                         ui.add_space(8.0);
 
@@ -2239,6 +2257,15 @@ impl RubyApp {
                         ui.add_space(20.0);
                     });
             });
+        let width = panel_response
+            .response
+            .rect
+            .width()
+            .clamp(RIGHT_SIDEBAR_MIN_WIDTH, RIGHT_SIDEBAR_MAX_WIDTH);
+        if (self.settings.right_sidebar_width - width).abs() >= 0.5 {
+            self.settings.right_sidebar_width = width;
+            self.save_settings();
+        }
     }
 
     fn central_panel(&mut self, root: &mut Ui, graph: Option<&vault::GraphData>) {
@@ -2416,9 +2443,11 @@ impl RubyApp {
                 });
             });
         workspace::rule(ui, p);
+        let jump = self.tabs[self.active_tab].scroll_to_line.take();
+        let queued_reader_jump = self.reader_scroll_to_line.take();
         match self.main_view {
-            ViewMode::Source => self.source_editor(ui, p),
-            ViewMode::Reading => self.reading_view(ui, p),
+            ViewMode::Source => self.source_editor(ui, p, jump),
+            ViewMode::Reading => self.reading_view(ui, p, jump.or(queued_reader_jump)),
             ViewMode::Split => {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
@@ -2427,7 +2456,7 @@ impl RubyApp {
                             unreachable!()
                         };
                         workspace::split_label(left, "SOURCE", p);
-                        self.source_editor(left, p);
+                        self.source_editor(left, p, jump);
                         let spine = right.max_rect();
                         right.painter().vline(
                             spine.left() - 0.5,
@@ -2435,17 +2464,28 @@ impl RubyApp {
                             Stroke::new(1.0, p.border),
                         );
                         workspace::split_label(right, "PREVIEW", p);
-                        self.reading_view(right, p);
+                        self.reading_view(
+                            right,
+                            p,
+                            if jump.is_some() {
+                                None
+                            } else {
+                                queued_reader_jump
+                            },
+                        );
                     });
                 });
+                if jump.is_some() {
+                    self.reader_scroll_to_line = jump;
+                    ui.ctx().request_repaint();
+                }
             }
         }
     }
 
-    fn source_editor(&mut self, ui: &mut Ui, p: &Palette) {
+    fn source_editor(&mut self, ui: &mut Ui, p: &Palette, jump: Option<usize>) {
         let link_edit = self.link_picker_bar(ui, p);
         let tab = &mut self.tabs[self.active_tab];
-        let jump = tab.scroll_to_line.take();
         if let Some(action) = crate::source::show(
             ui,
             p,
@@ -2825,42 +2865,57 @@ impl RubyApp {
         Ok(block_id)
     }
 
-    fn reading_view(&mut self, ui: &mut Ui, p: &Palette) {
+    fn reading_view(&mut self, ui: &mut Ui, p: &Palette, jump: Option<usize>) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
         };
         let source = tab.buffer.clone();
         let source_path = tab.path.clone();
-        let jump = tab.scroll_to_line.take();
         let mut actions = Vec::new();
-        ScrollArea::vertical()
+        let requested_offset = self.reader_scroll_offset.take();
+        let mut target_rect = None;
+        let mut reader = ScrollArea::vertical()
             .id_salt(("reader", &source_path))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let max_width = if self.settings.readable_width {
-                    690.0
-                } else {
-                    f32::INFINITY
-                };
-                let margin = ((ui.available_width() - max_width) / 2.0).max(22.0);
-                ui.add_space(19.0);
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.add_space(margin);
-                    ui.vertical(|ui| {
-                        ui.set_max_width((ui.available_width() - margin).min(max_width).max(1.0));
-                        actions = markdown::render(
-                            ui,
-                            &source,
-                            p,
-                            self.vault.as_ref(),
-                            &source_path,
-                            self.settings.reader_font_size,
-                            jump,
-                        );
-                    });
+            .animated(false)
+            .auto_shrink([false, false]);
+        if let Some(offset) = requested_offset {
+            reader = reader.vertical_scroll_offset(offset);
+        }
+        let output = reader.show(ui, |ui| {
+            let max_width = if self.settings.readable_width {
+                690.0
+            } else {
+                f32::INFINITY
+            };
+            let margin = ((ui.available_width() - max_width) / 2.0).max(22.0);
+            ui.add_space(19.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(margin);
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - margin).min(max_width).max(1.0));
+                    let (rendered_actions, rendered_target) = markdown::render(
+                        ui,
+                        &source,
+                        p,
+                        self.vault.as_ref(),
+                        &source_path,
+                        self.settings.reader_font_size,
+                        jump,
+                    );
+                    actions = rendered_actions;
+                    target_rect = rendered_target;
                 });
             });
+        });
+        if let Some(target_rect) = target_rect {
+            let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+            let target_offset = (output.state.unclamped_offset().y + target_rect.center().y
+                - output.inner_rect.center().y)
+                .clamp(0.0, max_offset);
+            self.reader_scroll_offset = Some(target_offset);
+            ui.ctx().request_repaint();
+        }
         for action in actions {
             match action {
                 MarkdownAction::OpenNote(target) => self.open_note(&target),
@@ -3122,7 +3177,7 @@ impl RubyApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_height(520.0);
-                        actions = markdown::render(
+                        let (rendered_actions, _) = markdown::render(
                             ui,
                             &source,
                             p,
@@ -3131,6 +3186,7 @@ impl RubyApp {
                             self.settings.reader_font_size,
                             None,
                         );
+                        actions = rendered_actions;
                     });
                 ui.horizontal(|ui| {
                     if widgets::small_icon_button(ui, widgets::Icon::ArrowLeft, "Previous slide", p)
@@ -4274,7 +4330,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| app.source_editor(ui, &p),
+                |ui| app.source_editor(ui, &p, None),
             );
             output.textures_delta.clear();
             output
@@ -4412,6 +4468,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         theme::install_fonts(&ctx);
+        let jump = app.tabs[app.active_tab].scroll_to_line.take();
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -4420,11 +4477,105 @@ mod tests {
                 )),
                 ..Default::default()
             },
-            |ui| app.reading_view(ui, &palette(app.settings.theme, app.settings.ui_scale)),
+            |ui| {
+                app.reading_view(
+                    ui,
+                    &palette(app.settings.theme, app.settings.ui_scale),
+                    jump,
+                )
+            },
         );
         output.textures_delta.clear();
         assert!(matches!(app.main_view, ViewMode::Reading));
         assert_eq!(app.tabs[app.active_tab].scroll_to_line, None);
+    }
+
+    #[test]
+    fn outline_rows_set_navigation_target() {
+        let root = tempfile::tempdir().unwrap();
+        let content = "# Introduction\n\nText\n\n## Details\n\nMore text";
+        fs::write(root.path().join("Note.md"), content).unwrap();
+        let mut app = RubyApp::from_root(root.path().to_owned(), Settings::default());
+        app.tabs = vec![Tab::new("Note.md".to_owned(), content.to_owned())];
+
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let frame = |app: &mut RubyApp, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(920.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.right_panel(ui),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let text_position = |output: &egui::FullOutput, label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text.contains(label) => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("could not find {label:?} in draw output"))
+        };
+        let position = text_position(&frame(&mut app, vec![]), "Details");
+        let pointer = |pressed| {
+            vec![
+                egui::Event::PointerMoved(position),
+                egui::Event::PointerButton {
+                    pos: position,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(&mut app, pointer(true));
+        frame(&mut app, pointer(false));
+        assert_eq!(app.tabs[app.active_tab].scroll_to_line, Some(5));
+    }
+
+    #[test]
+    fn reader_scroll_target_can_move_between_outline_sections() {
+        let root = tempfile::tempdir().unwrap();
+        let content = (1..=36)
+            .map(|index| format!("## Section {index}\n\nParagraph {index}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        fs::write(root.path().join("Note.md"), &content).unwrap();
+        let mut app = RubyApp::from_root(root.path().to_owned(), Settings::default());
+        app.tabs = vec![Tab::new("Note.md".to_owned(), content)];
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let p = palette(ThemeMode::Dark, 1.0);
+        let frame = |app: &mut RubyApp, jump| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(920.0, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.reading_view(ui, &p, jump),
+            );
+            output.textures_delta.clear();
+            app.reader_scroll_offset
+        };
+        let bottom = frame(&mut app, Some(105)).unwrap();
+        frame(&mut app, None);
+        let top = frame(&mut app, Some(1)).unwrap();
+        assert!(bottom > 0.0);
+        assert!(top < bottom, "bottom={bottom}, top={top}");
     }
 
     #[test]
