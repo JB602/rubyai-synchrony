@@ -1330,6 +1330,11 @@ pub fn folder_sidebar_row(
     )
 }
 
+pub fn outline_row(ui: &mut Ui, label: &str, level: u8, p: &Palette) -> Response {
+    let indent = level.saturating_sub(1).min(4) as f32 * 10.0;
+    sidebar_row_inner(ui, Icon::ChevronRight, label, false, indent, None, p)
+}
+
 fn sidebar_row_inner(
     ui: &mut Ui,
     icon: Icon,
