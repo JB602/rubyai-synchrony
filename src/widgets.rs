@@ -35,7 +35,6 @@ pub enum Icon {
     Star,
     StarFilled,
     Files,
-    Image,
     Inbox,
     Graph,
     Tags,
@@ -171,22 +170,6 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             line(&[(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);
             line(&[(8.0, 13.0), (16.0, 13.0)]);
             line(&[(8.0, 17.0), (14.0, 17.0)]);
-        }
-        Icon::Image => {
-            painter.rect_stroke(
-                Rect::from_min_max(point(3.0, 4.0), point(21.0, 20.0)),
-                CornerRadius::same(2),
-                Stroke::new(width, color),
-                StrokeKind::Inside,
-            );
-            circle(16.5, 8.0, 1.5);
-            line(&[
-                (4.0, 17.0),
-                (9.0, 11.5),
-                (13.0, 15.0),
-                (16.0, 12.0),
-                (20.0, 17.0),
-            ]);
         }
         Icon::Graph => {
             circle(6.0, 6.0, 2.2);
@@ -1309,7 +1292,17 @@ pub fn sidebar_row(
     indent: f32,
     p: &Palette,
 ) -> Response {
-    sidebar_row_inner(ui, icon, label, selected, indent, None, p)
+    sidebar_row_inner(ui, Some(icon), label, selected, indent, None, false, p)
+}
+
+pub fn plain_sidebar_row(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    indent: f32,
+    p: &Palette,
+) -> Response {
+    sidebar_row_inner(ui, None, label, selected, indent, None, false, p)
 }
 
 pub fn folder_sidebar_row(
@@ -1321,31 +1314,42 @@ pub fn folder_sidebar_row(
 ) -> Response {
     sidebar_row_inner(
         ui,
-        Icon::Folder,
-        label,
-        false,
-        indent,
         Some(if expanded {
             Icon::ChevronDown
         } else {
             Icon::ChevronRight
         }),
+        label,
+        false,
+        indent,
+        None,
+        true,
         p,
     )
 }
 
 pub fn outline_row(ui: &mut Ui, label: &str, level: u8, p: &Palette) -> Response {
     let indent = level.saturating_sub(1).min(4) as f32 * 10.0;
-    sidebar_row_inner(ui, Icon::ChevronRight, label, false, indent, None, p)
+    sidebar_row_inner(
+        ui,
+        Some(Icon::ChevronRight),
+        label,
+        false,
+        indent,
+        None,
+        false,
+        p,
+    )
 }
 
 fn sidebar_row_inner(
     ui: &mut Ui,
-    icon: Icon,
+    icon: Option<Icon>,
     label: &str,
     selected: bool,
     indent: f32,
     trailing: Option<Icon>,
+    emphasized: bool,
     p: &Palette,
 ) -> Response {
     let width = ui.available_width().max(0.0);
@@ -1366,21 +1370,34 @@ fn sidebar_row_inner(
         p.accent
     } else if hovered {
         p.text
+    } else if emphasized {
+        p.text
     } else {
         p.muted
     };
-    paint_icon(
-        &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 13.0 + indent, rect.center().y),
-            Vec2::splat(14.0),
-        ),
-        icon,
-        color,
-        1.4,
-    );
+    let icon_color = if emphasized && !selected && !hovered {
+        p.faint
+    } else {
+        color
+    };
+    if let Some(icon) = icon {
+        paint_icon(
+            &painter,
+            Rect::from_center_size(
+                Pos2::new(rect.left() + 13.0 + indent, rect.center().y),
+                Vec2::splat(14.0),
+            ),
+            icon,
+            icon_color,
+            1.4,
+        );
+    }
     let label_start = rect.left() + 27.0 + indent;
-    let label_color = if selected || hovered { p.text } else { p.muted };
+    let label_color = if selected || hovered || emphasized {
+        p.text
+    } else {
+        p.muted
+    };
     let label_width = label_end - label_start;
     let mut elided = label_width <= 0.0;
     if !elided {

@@ -22,6 +22,12 @@ pub enum SourceAction {
     },
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct SourceOutput {
+    pub action: Option<SourceAction>,
+    pub caret: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkKind {
     Internal,
@@ -38,9 +44,11 @@ pub fn show(
     font_size: f32,
     jump: Option<usize>,
     link_edit: Option<(Range<usize>, String)>,
-) -> Option<SourceAction> {
+    restore_cursor: Option<usize>,
+) -> SourceOutput {
     let font_size = font_size.clamp(10.0, 32.0);
     let mut action = None;
+    let mut caret = None;
     ScrollArea::vertical()
         .id_salt(("editor", path))
         .auto_shrink([false, false])
@@ -72,6 +80,16 @@ pub fn show(
                 let painter = ui.painter().clone();
                 let active_ink = painter.add(Shape::Noop);
                 let editor_id = ui.make_persistent_id(("source", path));
+                if let Some(index) = restore_cursor {
+                    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
+                        .unwrap_or_default();
+                    state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(
+                            index.min(buffer.chars().count()),
+                        ))));
+                    state.store(ui.ctx(), editor_id);
+                }
                 if let Some((range, replacement)) = link_edit {
                     let end = range.start + replacement.chars().count();
                     let state = egui::text_edit::TextEditState::load(ui.ctx(), editor_id)
@@ -607,8 +625,21 @@ pub fn show(
 
                 let mut cursor = editor
                     .cursor_range
-                    .filter(|_| editor.response.has_focus())
+                    .or_else(|| editor.state.cursor.char_range())
                     .map(|c| c.primary);
+                if jump.is_none()
+                    && let Some(index) = restore_cursor
+                {
+                    let target = CCursor::new(index.min(buffer.chars().count()));
+                    cursor = Some(target);
+                    ui.scroll_to_rect(
+                        editor
+                            .galley
+                            .pos_from_cursor(target)
+                            .translate(editor.galley_pos.to_vec2()),
+                        Some(Align::Center),
+                    );
+                }
                 if let Some(line) = jump {
                     let target = CCursor::new(line_start(buffer, line));
                     let mut state = editor.state;
@@ -625,6 +656,7 @@ pub fn show(
                     );
                     action = Some(SourceAction::Jumped(line));
                 }
+                caret = cursor.map(|cursor| cursor.index.0);
                 let rows = &editor.galley.rows;
                 let y = editor.galley_pos.y;
                 let current_row = cursor.map(|c| editor.galley.layout_from_cursor(c).row);
@@ -677,7 +709,7 @@ pub fn show(
             });
             ui.add_space(80.0);
         });
-    action
+    SourceOutput { action, caret }
 }
 
 fn line_start(text: &str, line: usize) -> usize {
