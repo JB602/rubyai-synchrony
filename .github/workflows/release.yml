@@ -53,3 +53,32 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: .\target\release\ruby-vault.exe --version
+
+      - name: Package release executable (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          set -eu
+          package_dir="$RUNNER_TEMP/rubyai-synchrony-${{ matrix.platform }}"
+          mkdir -p "$package_dir" dist
+          cp target/release/ruby-vault "$package_dir/"
+          cp LICENSE README.md docs/INSTALL.md "$package_dir/"
+          tar -czf "dist/rubyai-synchrony-${{ matrix.platform }}.tar.gz" \
+            -C "$RUNNER_TEMP" "rubyai-synchrony-${{ matrix.platform }}"
+
+      - name: Package release executable (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $packageDir = Join-Path $env:RUNNER_TEMP "rubyai-synchrony-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path $packageDir, "dist" | Out-Null
+          Copy-Item .\target\release\ruby-vault.exe, LICENSE, README.md, docs\INSTALL.md -Destination $packageDir
+          Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath "dist\rubyai-synchrony-${{ matrix.platform }}.zip" -Force
+
+      - name: Upload platform artifact
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rubyai-synchrony-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
