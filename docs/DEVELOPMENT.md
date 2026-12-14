@@ -42,9 +42,9 @@ note** to insert a whole-note link, or select a heading or paragraph. Type
 `#` after the note path to filter headings and paragraphs in the same field.
 
 The [installation guide](INSTALL.md) covers native toolchains and the
-headless setup command. Desktop CI builds and runs the tests on Linux,
-Windows x64, and Intel macOS. The tests do not exercise a physical window
-manager on those runners.
+headless setup command. Desktop CI builds and runs the tests on Linux and
+Windows x64. The tests do not exercise a physical window manager on those
+runners.
 
 The manually triggered or version-tagged `.github/workflows/release.yml`
 workflow packages and uploads one artifact per successful native platform. A

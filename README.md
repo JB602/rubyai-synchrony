@@ -35,7 +35,7 @@ cd rubyai-synchrony
 cargo build --release --locked
 ```
 
-Launch `./target/release/ruby-vault` on Linux or macOS, or
+Launch `./target/release/ruby-vault` on Linux, or
 `.\target\release\ruby-vault.exe` in PowerShell. Choose a vault from the title
 bar, or [configure it without opening the app](docs/INSTALL.md#configure-without-launching).
 
