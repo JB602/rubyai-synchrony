@@ -43,7 +43,9 @@ note** to insert a whole-note link, or select a heading or paragraph. Type
 
 The [installation guide](INSTALL.md) covers native toolchains and the
 headless setup command. Desktop CI builds and runs the tests on Linux and
-Windows x64. The tests do not exercise a physical window manager on those
+Windows x64. macOS Intel and Apple Silicon remain locally buildable with the
+native stable Rust toolchain, but automated releases do not include macOS
+binaries. The tests do not exercise a physical window manager on those
 runners.
 
 The manually triggered or version-tagged `.github/workflows/release.yml`

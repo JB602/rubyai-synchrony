@@ -14,6 +14,7 @@ Install Git and a current stable [Rust toolchain](https://rustup.rs/).
 | Platform | Additional prerequisites |
 | --- | --- |
 | Linux | A desktop session with OpenGL, Wayland or X11, and the system development libraries. Debian/Ubuntu examples: `build-essential`, `pkg-config`, `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`. |
+| macOS (Apple Silicon or Intel) | [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) (`xcode-select --install`). Use the native Rust toolchain for the Mac. macOS binaries are not included in automated releases. |
 | Windows (x64) | [MSVC C++ build tools and the Windows SDK](https://rust-lang.github.io/rustup/installation/windows-msvc.html). Use Rust's MSVC toolchain. |
 
 Build on the target computer:
@@ -24,7 +25,7 @@ cd rubyai-synchrony
 cargo build --release --locked
 ```
 
-Run `./target/release/ruby-vault` on Linux, or
+Run `./target/release/ruby-vault` on Linux or macOS, or
 `.\target\release\ruby-vault.exe` in PowerShell. Use the vault control in the
 title bar to select a folder. The source build does not install a system
 package, add a launcher, or modify `PATH`.
@@ -53,8 +54,10 @@ Settings locations (unless overridden):
 | Platform | Settings file |
 | --- | --- |
 | Linux | `~/.config/ruby-vault/settings.json` |
+| macOS | `~/Library/Application Support/ruby-vault/settings.json` |
 | Windows | `%APPDATA%\ruby-vault\settings.json` |
 
 `RUBY_CONFIG_HOME` sets the application settings directory directly.
 `XDG_CONFIG_HOME` still works as a base directory with the `ruby-vault`
-subdirectory.
+subdirectory. To keep using a previous macOS installation's settings under
+`~/.config/ruby-vault`, set `RUBY_CONFIG_HOME` to that directory.
