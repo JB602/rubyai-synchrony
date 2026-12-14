@@ -1,4 +1,5 @@
 name: RubyAI Synchrony release
+run-name: ${{ github.event_name == 'push' && format('RubyAI Synchrony release {0}', github.ref_name) || format('RubyAI Synchrony build {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   native-build:
+    name: Build ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
