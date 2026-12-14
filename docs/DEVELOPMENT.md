@@ -43,8 +43,8 @@ note** to insert a whole-note link, or select a heading or paragraph. Type
 
 The [installation guide](INSTALL.md) covers native toolchains and the
 headless setup command. Desktop CI builds and runs the tests on Linux,
-Windows x64, and both Apple Silicon and Intel macOS. The tests do not
-exercise a physical window manager on those runners.
+Windows x64, and Intel macOS. The tests do not exercise a physical window
+manager on those runners.
 
 The manually triggered or version-tagged `.github/workflows/release.yml`
 workflow packages and uploads one artifact per successful native platform. A

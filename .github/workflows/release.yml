@@ -19,12 +19,12 @@ jobs:
             platform: linux-x86_64
           - os: windows-2025
             platform: windows-x86_64
-          - os: macos-15
-            platform: macos-arm64
           - os: macos-15-intel
             platform: macos-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +39,26 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
+
+      - name: Verify tag matches Cargo version (Unix)
+        if: runner.os != 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -eu
+          manifest_version="$(sed -n 's/^version = \"\([^\"]*\)\"/\1/p' Cargo.toml | head -n1)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          test "$tag_version" = "$manifest_version"
+          echo "Building RubyAI Synchrony $manifest_version"
+
+      - name: Verify tag matches Cargo version (Windows)
+        if: runner.os == 'Windows' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $manifestVersion = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
+          $tagVersion = $env:GITHUB_REF_NAME.Substring(1)
+          if ($tagVersion -ne $manifestVersion) {
+            throw "Tag v$tagVersion does not match Cargo version $manifestVersion"
+          }
+          Write-Output "Building RubyAI Synchrony $manifestVersion"
 
       - name: Test
         env:
@@ -99,49 +119,41 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  publish-release:
-    if: >-
-      ${{
-        always() &&
-        github.event_name == 'push' &&
-        startsWith(github.ref, 'refs/tags/v')
-      }}
-    needs: native-build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.ref }}
-
-      - name: Verify tag matches Cargo version
-        run: |
-          set -eu
-          manifest_version="$(sed -n 's/^version = \"\([^\"]*\)\"/\1/p' Cargo.toml | head -n1)"
-          tag_version="${GITHUB_REF_NAME#v}"
-          test "$tag_version" = "$manifest_version"
-          echo "Publishing RubyAI Synchrony $manifest_version"
-
-      - name: Download successful platform artifacts
-        uses: actions/download-artifact@v7
-        with:
-          pattern: rubyai-synchrony-*
-          path: dist
-          merge-multiple: true
-
-      - name: Publish available platform assets
+      - name: Publish platform asset (Unix)
+        if: runner.os != 'Windows' && success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          test -n "$(find dist -type f -print -quit)"
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" dist/* \
-              --repo "$GITHUB_REPOSITORY" \
+          tag="$GITHUB_REF_NAME"
+          repo="$GITHUB_REPOSITORY"
+          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            if ! gh release create "$tag" \
+              --repo "$repo" \
               --verify-tag \
               --generate-notes \
-              --title "RubyAI Synchrony $GITHUB_REF_NAME"
+              --title "RubyAI Synchrony $tag"; then
+              gh release view "$tag" --repo "$repo" >/dev/null
+            fi
           fi
+          gh release upload "$tag" dist/* --repo "$repo" --clobber
+
+      - name: Publish platform asset (Windows)
+        if: runner.os == 'Windows' && success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $repo --verify-tag --generate-notes --title "RubyAI Synchrony $tag"
+            if ($LASTEXITCODE -ne 0) {
+              gh release view $tag --repo $repo *> $null
+              if ($LASTEXITCODE -ne 0) { throw "Could not create or find release $tag" }
+            }
+          }
+          $assets = Get-ChildItem -Path dist -File | Select-Object -ExpandProperty FullName
+          gh release upload $tag $assets --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload platform asset for $tag" }
