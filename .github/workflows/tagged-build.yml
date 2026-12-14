@@ -1,5 +1,5 @@
-name: RubyAI Synchrony release
-run-name: ${{ github.event_name == 'push' && format('RubyAI Synchrony release {0}', github.ref_name) || format('RubyAI Synchrony build {0}', github.ref_name) }}
+name: RubyAI Synchrony tagged builds
+run-name: ${{ github.event_name == 'push' && format('RubyAI Synchrony tagged build {0}', github.ref_name) || format('RubyAI Synchrony build {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:
@@ -23,8 +23,6 @@ jobs:
             platform: windows-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    permissions:
-      contents: write
 
     steps:
       - uses: actions/checkout@v7
@@ -118,42 +116,3 @@ jobs:
           path: dist/*
           if-no-files-found: error
           compression-level: 0
-
-      - name: Publish platform asset (Unix)
-        if: runner.os != 'Windows' && success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          tag="$GITHUB_REF_NAME"
-          repo="$GITHUB_REPOSITORY"
-          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            if ! gh release create "$tag" \
-              --repo "$repo" \
-              --verify-tag \
-              --generate-notes \
-              --title "RubyAI Synchrony $tag"; then
-              gh release view "$tag" --repo "$repo" >/dev/null
-            fi
-          fi
-          gh release upload "$tag" dist/* --repo "$repo" --clobber
-
-      - name: Publish platform asset (Windows)
-        if: runner.os == 'Windows' && success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = $env:GITHUB_REF_NAME
-          $repo = $env:GITHUB_REPOSITORY
-          gh release view $tag --repo $repo *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --repo $repo --verify-tag --generate-notes --title "RubyAI Synchrony $tag"
-            if ($LASTEXITCODE -ne 0) {
-              gh release view $tag --repo $repo *> $null
-              if ($LASTEXITCODE -ne 0) { throw "Could not create or find release $tag" }
-            }
-          }
-          $assets = Get-ChildItem -Path dist -File | Select-Object -ExpandProperty FullName
-          gh release upload $tag $assets --repo $repo --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Could not upload platform asset for $tag" }
