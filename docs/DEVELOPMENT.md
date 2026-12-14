@@ -46,10 +46,11 @@ headless setup command. Desktop CI builds and runs the tests on Linux,
 Windows x64, and both Apple Silicon and Intel macOS. The tests do not
 exercise a physical window manager on those runners.
 
-The manually triggered `.github/workflows/release.yml` workflow also packages
-and uploads one artifact per successful native platform. A runner failure on
-one platform does not remove artifacts produced by the other platforms. It
-does not create a GitHub release or tag.
+The manually triggered or version-tagged `.github/workflows/release.yml`
+workflow packages and uploads one artifact per successful native platform. A
+runner failure on one platform does not remove artifacts produced by the
+other platforms. A version tag additionally publishes the available assets
+to a GitHub release after checking that the tag matches `Cargo.toml`.
 
 ## Existing tests
 
