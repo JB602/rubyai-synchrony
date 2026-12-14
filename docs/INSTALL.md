@@ -14,7 +14,7 @@ Install Git and a current stable [Rust toolchain](https://rustup.rs/).
 | Platform | Additional prerequisites |
 | --- | --- |
 | Linux | A desktop session with OpenGL, Wayland or X11, and the system development libraries. Debian/Ubuntu examples: `build-essential`, `pkg-config`, `libgl1-mesa-dev`, `libwayland-dev`, `libxkbcommon-dev`. |
-| macOS (Apple Silicon or Intel) | [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) (`xcode-select --install`). Use the native Rust toolchain for the Mac. |
+| macOS (Apple Silicon or Intel) | [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) (`xcode-select --install`). Use the native Rust toolchain for the Mac. macOS binaries are not included in automated releases. |
 | Windows (x64) | [MSVC C++ build tools and the Windows SDK](https://rust-lang.github.io/rustup/installation/windows-msvc.html). Use Rust's MSVC toolchain. |
 
 Build on the target computer:

@@ -42,9 +42,17 @@ note** to insert a whole-note link, or select a heading or paragraph. Type
 `#` after the note path to filter headings and paragraphs in the same field.
 
 The [installation guide](INSTALL.md) covers native toolchains and the
-headless setup command. Desktop CI builds and runs the tests on Linux,
-Windows x64, and both Apple Silicon and Intel macOS. The tests do not
-exercise a physical window manager on those runners.
+headless setup command. Desktop CI builds and runs the tests on Linux and
+Windows x64. macOS Intel and Apple Silicon remain locally buildable with the
+native stable Rust toolchain, but automated releases do not include macOS
+binaries. The tests do not exercise a physical window manager on those
+runners.
+
+The manually triggered or version-tagged `.github/workflows/tagged-build.yml`
+workflow packages and uploads one artifact per successful native platform. A
+runner failure on one platform does not remove artifacts produced by the
+other platforms. A version tag is checked against `Cargo.toml`, but creating a
+GitHub release and attaching the downloaded archives remains a manual step.
 
 ## Existing tests
 

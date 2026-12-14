@@ -35,6 +35,11 @@ cd rubyai-synchrony
 cargo build --release --locked
 ```
 
+Official release binaries currently target Linux x64 and Windows x64. macOS
+developers on Intel or Apple Silicon can clone the repository and build RubyAI
+Synchrony locally with the native stable Rust toolchain; published releases do
+not currently include macOS binaries.
+
 Launch `./target/release/ruby-vault` on Linux or macOS, or
 `.\target\release\ruby-vault.exe` in PowerShell. Choose a vault from the title
 bar, or [configure it without opening the app](docs/INSTALL.md#configure-without-launching).
