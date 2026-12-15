@@ -238,6 +238,20 @@
 .lab-install-heading { margin-block: 20px 8px; }
 .lab-launch { margin: 12px 0 0; padding-inline-start: 1.25em; }
 .lab-launch code { overflow-wrap: anywhere; }
+.lab-release {
+  grid-column: 1 / -1;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 28px;
+}
+.lab-release-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-block-start: 18px;
+}
+.lab-release-card { min-inline-size: 0; }
+.lab-release-card h4 { margin-block: 0 8px; }
+.lab-release-card p { margin-block: 0 10px; }
 .lab-prompt { min-inline-size: 0; }
 .lab-prompt-bar, .lab-prompt-footer {
   display: flex;
@@ -389,6 +403,7 @@
   .lab-lede { font-size: 1rem; }
   .lab-workspace { margin-block-start: 20px; }
   .lab-benchmark, .lab-workflow-grid, .lab-detail { grid-template-columns: 1fr; padding: 32px 12px; }
+  .lab-release-grid { grid-template-columns: 1fr; }
   .lab-benchmark h2 strong { font-size: 3.5rem; }
 }
 
