@@ -7,6 +7,38 @@ It asks the agent to identify your platform, build the official source, and
 confirm the vault and settings paths before writing anything. A plain-text
 copy is also on the [official site](https://theabsoluteinterface.github.io/rubyai-synchrony/#install).
 
+## Download a published release
+
+Official release archives are available from the [GitHub Releases page](https://github.com/TheAbsoluteInterface/rubyai-synchrony/releases).
+They currently include Linux x64 and Windows x64 binaries. macOS Intel and
+Apple Silicon users can build locally using the instructions below; macOS
+binaries are not included in automated releases.
+
+On Linux, download `rubyai-synchrony-linux-x86_64.tar.gz`, then run:
+
+```sh
+tar -xzf rubyai-synchrony-linux-x86_64.tar.gz
+cd rubyai-synchrony-linux-x86_64
+./ruby-vault --version
+./ruby-vault agent schema
+./ruby-vault setup --vault "/path/to/vault" --check
+```
+
+On Windows PowerShell, download `rubyai-synchrony-windows-x86_64.zip`, then run:
+
+```powershell
+Expand-Archive .\rubyai-synchrony-windows-x86_64.zip .\rubyai-synchrony-windows-x86_64
+Set-Location .\rubyai-synchrony-windows-x86_64
+.\ruby-vault.exe --version
+.\ruby-vault.exe agent schema
+.\ruby-vault.exe setup --vault "C:\path\to\vault" --check
+```
+
+The `--check` form previews the configuration without writing settings or
+reading note bodies. Replace it with `setup --vault PATH` only when ready to
+record the vault. The release archives do not install a system package, add a
+launcher, or modify `PATH`.
+
 ## Manual build
 
 Install Git and a current stable [Rust toolchain](https://rustup.rs/).

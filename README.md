@@ -27,6 +27,36 @@ opened identical copies of a vault with 25,000 notes and 100,000 links.
 
 **[Install with an agent](https://theabsoluteinterface.github.io/rubyai-synchrony/#install)** · [Plain-text setup prompt](site/install-prompt.txt)
 
+### Install a published release
+
+Download the latest Linux or Windows archive from the [GitHub Releases page](https://github.com/TheAbsoluteInterface/rubyai-synchrony/releases).
+Release archives contain the ready-to-run executable; no Rust toolchain is
+needed. macOS users should build locally as described below.
+
+On Linux:
+
+```sh
+tar -xzf rubyai-synchrony-linux-x86_64.tar.gz
+cd rubyai-synchrony-linux-x86_64
+./ruby-vault --version
+./ruby-vault agent schema
+./ruby-vault setup --vault "/path/to/vault" --check
+```
+
+On Windows PowerShell:
+
+```powershell
+Expand-Archive .\rubyai-synchrony-windows-x86_64.zip .\rubyai-synchrony-windows-x86_64
+Set-Location .\rubyai-synchrony-windows-x86_64
+.\ruby-vault.exe --version
+.\ruby-vault.exe agent schema
+.\ruby-vault.exe setup --vault "C:\path\to\vault" --check
+```
+
+The `--check` form previews the configuration without writing settings or
+reading note bodies. Replace it with `setup --vault PATH` only when ready to
+record the vault.
+
 For manual setup, install Git, stable Rust, and the [platform prerequisites](docs/INSTALL.md).
 
 ```sh
