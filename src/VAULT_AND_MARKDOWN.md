@@ -49,9 +49,10 @@ tables, dividers, and images. Inline parsing handles links and common
 formatting. `parse_properties` scans the opening frontmatter separately.
 
 `markdown::render` paints blocks directly in egui. It returns note and URL
-actions for callers to dispatch. Standalone image blocks load local PNG/JPEG
-files and cache textures by path and modification time. Presentation uses
-`slides` to split the note after frontmatter removal and renders each
+actions for callers to dispatch, plus the first visible source line used to
+restore a reader position across launches. Standalone image blocks load local
+PNG/JPEG files and cache textures by path and modification time. Presentation
+uses `slides` to split the note after frontmatter removal and renders each
 result through the same Markdown renderer.
 
 When changing Markdown syntax, check both the metadata that the vault reads
