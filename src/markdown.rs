@@ -620,12 +620,13 @@ pub fn render(
     source_path: &str,
     reader_font_size: f32,
     jump: Option<usize>,
-) -> (Vec<MarkdownAction>, Option<egui::Rect>) {
+) -> (Vec<MarkdownAction>, Option<egui::Rect>, Option<usize>) {
     let reader_scale = reader_font_size.clamp(10.0, 32.0) / 16.0;
     let scaled = |base: f32| base * reader_scale;
     let doc = Document::parse(source);
     let mut actions = Vec::new();
     let mut target_rect = None;
+    let mut visible_line = None;
     let target_block = jump.and_then(|line| {
         doc.blocks
             .iter()
@@ -930,9 +931,13 @@ pub fn render(
             );
             target_rect = Some(block_rect);
         }
+        let block_bottom = ui.cursor().top().max(block_top + 1.0);
+        if visible_line.is_none() && block_bottom >= ui.clip_rect().top() {
+            visible_line = Some(block.line);
+        }
     }
     ui.add_space(70.0);
-    (actions, target_rect)
+    (actions, target_rect, visible_line)
 }
 
 #[derive(Clone)]

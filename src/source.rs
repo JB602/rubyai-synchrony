@@ -26,6 +26,7 @@ pub enum SourceAction {
 pub struct SourceOutput {
     pub action: Option<SourceAction>,
     pub caret: Option<usize>,
+    pub focused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +40,8 @@ pub fn show(
     p: &Palette,
     path: &str,
     buffer: &mut String,
-    readable: bool,
+    max_content_width: Option<f32>,
+    centered: bool,
     numbered: bool,
     font_size: f32,
     jump: Option<usize>,
@@ -49,15 +51,21 @@ pub fn show(
     let font_size = font_size.clamp(10.0, 32.0);
     let mut action = None;
     let mut caret = None;
+    let mut editor_focused = false;
     ScrollArea::vertical()
         .id_salt(("editor", path))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let width = ui.available_width();
-            let margin = if readable {
-                ((width - 806.0) * 0.5).max(15.0)
+            let outer_margin = 15.0;
+            let content_width = max_content_width
+                .map_or((width - outer_margin * 2.0).max(1.0), |max| {
+                    max.min((width - outer_margin * 2.0).max(1.0))
+                });
+            let margin = if centered {
+                ((width - content_width) * 0.5).max(outer_margin)
             } else {
-                15.0
+                outer_margin
             };
             ui.add_space(22.0);
             ui.horizontal_top(|ui| {
@@ -69,7 +77,7 @@ pub fn show(
                 } else {
                     0.0
                 };
-                let column = (width - 2.0 * margin).max(1.0);
+                let column = content_width;
                 let (gutter_rect, _) =
                     ui.allocate_exact_size(vec2(gutter, 0.0), egui::Sense::hover());
                 let padding = if numbered { 12.0 } else { 0.0 };
@@ -139,6 +147,7 @@ pub fn show(
                     .margin(Margin::symmetric(if numbered { 10 } else { 0 }, 0))
                     .layouter(&mut layout)
                     .show(ui);
+                editor_focused = editor.response.has_focus();
 
                 let selection_id = editor_id.with("context-menu-selection");
                 let secondary_pressed = ui.input(|input| input.pointer.secondary_pressed())
@@ -709,7 +718,11 @@ pub fn show(
             });
             ui.add_space(80.0);
         });
-    SourceOutput { action, caret }
+    SourceOutput {
+        action,
+        caret,
+        focused: editor_focused,
+    }
 }
 
 fn line_start(text: &str, line: usize) -> usize {

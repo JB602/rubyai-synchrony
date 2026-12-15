@@ -38,12 +38,86 @@ pub struct Settings {
     #[cfg(target_os = "linux")]
     pub close_to_tray: bool,
     pub line_numbers: bool,
+    #[serde(default, skip_serializing)]
     pub readable_width: bool,
+    pub editor_width: DocumentWidth,
+    pub editor_alignment: DocumentAlignment,
+    pub reader_width: DocumentWidth,
+    pub reader_alignment: DocumentAlignment,
     pub editor_font_size: f32,
     pub reader_font_size: f32,
     pub ui_scale: f32,
     pub last_vault: Option<PathBuf>,
     pub bookmarks: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentWidth {
+    Narrow,
+    #[default]
+    Comfortable,
+    Wide,
+    Full,
+}
+
+impl DocumentWidth {
+    const ALL: [Self; 4] = [Self::Narrow, Self::Comfortable, Self::Wide, Self::Full];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Narrow => "Narrow",
+            Self::Comfortable => "Comfortable",
+            Self::Wide => "Wide",
+            Self::Full => "Full width",
+        }
+    }
+
+    fn editor_max_width(self) -> Option<f32> {
+        match self {
+            Self::Narrow => Some(640.0),
+            Self::Comfortable => Some(806.0),
+            Self::Wide => Some(1080.0),
+            Self::Full => None,
+        }
+    }
+
+    fn reader_max_width(self) -> Option<f32> {
+        match self {
+            Self::Narrow => Some(560.0),
+            Self::Comfortable => Some(690.0),
+            Self::Wide => Some(940.0),
+            Self::Full => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentAlignment {
+    #[default]
+    Center,
+    Left,
+}
+
+impl DocumentAlignment {
+    const ALL: [Self; 2] = [Self::Center, Self::Left];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Center => "Centered",
+            Self::Left => "Left aligned",
+        }
+    }
+
+    fn centered(self) -> bool {
+        matches!(self, Self::Center)
+    }
+}
+
+struct LoadedSettings {
+    settings: Settings,
+    error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -53,6 +127,8 @@ pub struct VaultState {
     pub open_tabs: Vec<OpenTabState>,
     pub focused_note: Option<String>,
     pub focused_caret: Option<usize>,
+    pub reader_scroll_lines: BTreeMap<String, usize>,
+    view_mode: ViewMode,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -76,6 +152,10 @@ impl Default for Settings {
             close_to_tray: true,
             line_numbers: true,
             readable_width: true,
+            editor_width: DocumentWidth::Comfortable,
+            editor_alignment: DocumentAlignment::Center,
+            reader_width: DocumentWidth::Comfortable,
+            reader_alignment: DocumentAlignment::Center,
             editor_font_size: 14.0,
             reader_font_size: 16.0,
             ui_scale: 1.0,
@@ -94,8 +174,10 @@ enum SideView {
     Bookmarks,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum ViewMode {
+    #[default]
     Source,
     Reading,
     Split,
@@ -426,6 +508,8 @@ const COMMANDS: &[Command] = &[
 
 pub struct RubyApp {
     settings: Settings,
+    settings_error: Option<String>,
+    settings_write_blocked: bool,
     vault: Option<Vault>,
     vault_error: Option<String>,
     save_error: Option<String>,
@@ -471,20 +555,27 @@ pub struct RubyApp {
     focus_switcher: bool,
     reader_scroll_to_line: Option<usize>,
     reader_scroll_offset: Option<f32>,
+    reader_restore_position: bool,
+    reader_state_dirty: bool,
+    reader_initialized: BTreeSet<String>,
+    split_source_caret: Option<usize>,
+    split_source_focused: bool,
     presenting: bool,
     slide_index: usize,
 }
 
 impl RubyApp {
     pub fn new() -> Self {
-        let settings = load_settings();
+        let loaded = load_settings();
+        let settings = loaded.settings;
         let root = settings
             .last_vault
             .clone()
             .or_else(|| std::env::var_os("RUBY_VAULT").map(PathBuf::from))
             .unwrap_or_else(platform::default_vault_path);
-        let app = Self::from_root(root, settings);
-        app.save_settings();
+        let mut app = Self::from_root(root, settings);
+        app.settings_write_blocked = loaded.error.is_some();
+        app.settings_error = loaded.error;
         app
     }
 
@@ -501,49 +592,72 @@ impl RubyApp {
             }
             Err(err) => Err(err),
         };
-        let (vault, error, tabs, expanded_folders, active_tab) = match opened {
-            Ok(vault) => {
-                let (expanded_folders, open_tabs, focused_note, _) =
-                    restore_vault_state(&mut settings, &vault, &state_key);
-                let mut tabs: Vec<_> = open_tabs
-                    .iter()
-                    .filter_map(|saved| {
-                        vault.note(&saved.path).map(|note| {
-                            let mut tab = Tab::new(note.path.clone(), note.content.clone());
-                            tab.pinned = saved.pinned;
-                            tab
+        let (vault, error, tabs, expanded_folders, active_tab, view_mode, reader_scroll_line) =
+            match opened {
+                Ok(vault) => {
+                    let (expanded_folders, open_tabs, focused_note, _, view_mode) =
+                        restore_vault_state(&mut settings, &vault, &state_key);
+                    let reader_scroll_line = focused_note.as_deref().and_then(|path| {
+                        settings
+                            .vault_states
+                            .get(&state_key)
+                            .and_then(|state| state.reader_scroll_lines.get(path).copied())
+                    });
+                    let mut tabs: Vec<_> = open_tabs
+                        .iter()
+                        .filter_map(|saved| {
+                            vault.note(&saved.path).map(|note| {
+                                let mut tab = Tab::new(note.path.clone(), note.content.clone());
+                                tab.pinned = saved.pinned;
+                                tab
+                            })
                         })
-                    })
-                    .collect();
-                if tabs.is_empty()
-                    && let Some(path) = focused_note.as_deref()
-                    && let Some(note) = vault.note(path)
-                {
-                    tabs.push(Tab::new(note.path.clone(), note.content.clone()));
+                        .collect();
+                    if tabs.is_empty()
+                        && let Some(path) = focused_note.as_deref()
+                        && let Some(note) = vault.note(path)
+                    {
+                        tabs.push(Tab::new(note.path.clone(), note.content.clone()));
+                    }
+                    let active_tab = focused_note
+                        .as_deref()
+                        .and_then(|path| tabs.iter().position(|tab| tab.path == path))
+                        .unwrap_or(0);
+                    (
+                        Some(vault),
+                        None,
+                        tabs,
+                        expanded_folders,
+                        active_tab,
+                        view_mode,
+                        reader_scroll_line,
+                    )
                 }
-                let active_tab = focused_note
-                    .as_deref()
-                    .and_then(|path| tabs.iter().position(|tab| tab.path == path))
-                    .unwrap_or(0);
-                (Some(vault), None, tabs, expanded_folders, active_tab)
-            }
-            Err(err) => (
-                None,
-                Some(format!("Could not open vault: {err}")),
-                Vec::new(),
-                default_expanded_folders(),
-                0,
-            ),
-        };
+                Err(err) => (
+                    None,
+                    Some(format!("Could not open vault: {err}")),
+                    Vec::new(),
+                    default_expanded_folders(),
+                    0,
+                    ViewMode::Source,
+                    None,
+                ),
+            };
         Self {
             settings,
+            settings_error: None,
+            // `from_root` is also used by headless UI tests.  Those tests
+            // render panels that may persist layout measurements; they must
+            // never write a test instance's defaults to the user's config.
+            // `new` enables writes again after loading the real settings.
+            settings_write_blocked: true,
             vault,
             vault_error: error,
             save_error: None,
             tabs,
             active_tab,
             side_view: SideView::Files,
-            main_view: ViewMode::Source,
+            main_view: view_mode,
             show_graph_page: false,
             graph_state: GraphState::default(),
             graph_center: None,
@@ -580,14 +694,22 @@ impl RubyApp {
             focus_search: false,
             focus_palette: false,
             focus_switcher: false,
-            reader_scroll_to_line: None,
+            reader_scroll_to_line: reader_scroll_line,
             reader_scroll_offset: None,
+            reader_restore_position: reader_scroll_line.is_some(),
+            reader_state_dirty: false,
+            reader_initialized: BTreeSet::new(),
+            split_source_caret: None,
+            split_source_focused: false,
             presenting: false,
             slide_index: 0,
         }
     }
 
     fn save_settings(&self) {
+        if self.settings_write_blocked {
+            return;
+        }
         if let Err(error) = platform::write_settings(&platform::settings_path(), &self.settings) {
             eprintln!("Could not save RubyAI settings: {error}");
         }
@@ -614,7 +736,79 @@ impl RubyApp {
         }
         state.focused_note = focused_note;
         state.open_tabs = open_tabs;
+        state.view_mode = self.main_view;
         self.save_settings();
+    }
+
+    fn set_main_view(&mut self, view: ViewMode) {
+        if self.main_view == view {
+            return;
+        }
+        self.main_view = view;
+        self.split_source_caret = None;
+        self.split_source_focused = false;
+        if matches!(view, ViewMode::Reading | ViewMode::Split) {
+            self.queue_reader_restore();
+        } else {
+            self.reader_scroll_to_line = None;
+            self.reader_restore_position = false;
+        }
+        self.persist_vault_state();
+    }
+
+    fn reader_scroll_line_for(&self, note: &str) -> Option<usize> {
+        let root = self.vault.as_ref()?.root.clone();
+        self.settings
+            .vault_states
+            .get(&vault_state_key(&root))
+            .and_then(|state| state.reader_scroll_lines.get(note).copied())
+    }
+
+    fn saved_reader_scroll_line(&self) -> Option<usize> {
+        let note = self.active_path()?;
+        self.reader_scroll_line_for(&note)
+    }
+
+    fn queue_reader_restore(&mut self) {
+        let initialized = self
+            .active_path()
+            .is_some_and(|path| self.reader_initialized.contains(&path));
+        self.reader_scroll_to_line = (!initialized)
+            .then(|| self.saved_reader_scroll_line())
+            .flatten();
+        self.reader_restore_position = self.reader_scroll_to_line.is_some();
+        self.reader_scroll_offset = None;
+    }
+
+    fn activate_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let changed = self.active_tab != index;
+        self.active_tab = index;
+        if changed {
+            self.queue_reader_restore();
+            self.split_source_caret = None;
+            self.split_source_focused = false;
+        }
+    }
+
+    fn persist_reader_scroll_line(&mut self, line: Option<usize>) {
+        let Some(line) = line else { return };
+        let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return;
+        };
+        let Some(note) = self.active_path() else {
+            return;
+        };
+        let state = self
+            .settings
+            .vault_states
+            .entry(vault_state_key(&root))
+            .or_default();
+        if state.reader_scroll_lines.insert(note, line) != Some(line) {
+            self.reader_state_dirty = true;
+        }
     }
 
     fn saved_focused_caret(&self) -> Option<usize> {
@@ -673,11 +867,11 @@ impl RubyApp {
                 .and_then(|content| anchor_line(content, anchor))
         });
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
-            self.active_tab = index;
+            self.activate_tab(index);
         } else if let Some(note) = vault.note(&path) {
             self.tabs
                 .push(Tab::new(note.path.clone(), note.content.clone()));
-            self.active_tab = self.tabs.len() - 1;
+            self.activate_tab(self.tabs.len() - 1);
         }
         self.push_history();
         self.show_graph_page = false;
@@ -685,6 +879,9 @@ impl RubyApp {
             && let Some(tab) = self.tabs.get_mut(self.active_tab)
         {
             tab.scroll_to_line = Some(line);
+            self.reader_restore_position = false;
+        } else {
+            self.queue_reader_restore();
         }
         if self.side_view == SideView::Search {
             self.side_view = SideView::Files;
@@ -717,7 +914,7 @@ impl RubyApp {
                 }
             }
             if let Some(index) = self.tabs.iter().position(|t| t.path == path) {
-                self.active_tab = index;
+                self.activate_tab(index);
             }
         }
     }
@@ -889,17 +1086,19 @@ impl RubyApp {
                 self.graph_focus = false;
             }
             Command::ToggleReading => {
-                self.main_view = match self.main_view {
+                let view = match self.main_view {
                     ViewMode::Source => ViewMode::Reading,
                     ViewMode::Reading => ViewMode::Source,
                     ViewMode::Split => ViewMode::Source,
                 };
+                self.set_main_view(view);
             }
             Command::ToggleSplit => {
-                self.main_view = match self.main_view {
+                let view = match self.main_view {
                     ViewMode::Split => ViewMode::Source,
                     _ => ViewMode::Split,
                 };
+                self.set_main_view(view);
             }
             Command::Present => {
                 self.presenting = true;
@@ -947,6 +1146,7 @@ impl RubyApp {
         } else if self.active_tab > index {
             self.active_tab -= 1;
         }
+        self.queue_reader_restore();
         self.persist_vault_state();
     }
 
@@ -978,12 +1178,14 @@ impl RubyApp {
                     .map(|n| n.content.clone())
                     .unwrap_or_default();
                 if let Some(index) = self.tabs.iter().position(|t| t.path == path) {
-                    self.active_tab = index;
+                    self.activate_tab(index);
                 } else {
                     self.tabs.push(Tab::new(path.clone(), content));
-                    self.active_tab = self.tabs.len() - 1;
+                    self.activate_tab(self.tabs.len() - 1);
                 }
                 self.main_view = ViewMode::Source;
+                self.split_source_caret = None;
+                self.split_source_focused = false;
                 self.show_graph_page = false;
                 self.status = format!("Opened daily note · {path}");
                 self.persist_vault_state();
@@ -1000,8 +1202,14 @@ impl RubyApp {
         match Vault::open(path.clone()) {
             Ok(vault) => {
                 let state_key = vault_state_key(&vault.root);
-                let (expanded_folders, open_tabs, focused_note, _) =
+                let (expanded_folders, open_tabs, focused_note, _, view_mode) =
                     restore_vault_state(&mut self.settings, &vault, &state_key);
+                let reader_scroll_line = focused_note.as_deref().and_then(|path| {
+                    self.settings
+                        .vault_states
+                        .get(&state_key)
+                        .and_then(|state| state.reader_scroll_lines.get(path).copied())
+                });
                 self.tabs = open_tabs
                     .iter()
                     .filter_map(|saved| {
@@ -1024,6 +1232,13 @@ impl RubyApp {
                     .and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
                     .unwrap_or(0);
                 self.expanded_folders = expanded_folders;
+                self.main_view = view_mode;
+                self.reader_scroll_to_line = reader_scroll_line;
+                self.reader_scroll_offset = None;
+                self.reader_restore_position = reader_scroll_line.is_some();
+                self.reader_initialized.clear();
+                self.split_source_caret = None;
+                self.split_source_focused = false;
                 self.settings.last_vault = Some(path.clone());
                 self.status = format!("Opened vault {}", path.display());
                 self.vault = Some(vault);
@@ -1174,6 +1389,7 @@ impl RubyApp {
                             }
                         });
                         self.active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
+                        self.queue_reader_restore();
                         self.status = format!("Moved {path} to trash");
                     }
                     Err(err) => self.status = format!("Delete failed: {err}"),
@@ -1307,6 +1523,9 @@ impl RubyApp {
                     } else {
                         self.active_tab = (self.active_tab + 1) % self.tabs.len();
                     }
+                    self.queue_reader_restore();
+                    self.split_source_caret = None;
+                    self.split_source_focused = false;
                 }
             }
         }
@@ -2507,6 +2726,11 @@ impl RubyApp {
             });
         });
         if focus_changed || tab_state_changed {
+            if focus_changed {
+                self.queue_reader_restore();
+                self.split_source_caret = None;
+                self.split_source_focused = false;
+            }
             self.persist_vault_state();
         }
         if let Some(index) = close {
@@ -2564,7 +2788,7 @@ impl RubyApp {
                                 )
                                 .clicked()
                                 {
-                                    self.main_view = mode;
+                                    self.set_main_view(mode);
                                 }
                             }
                             ui.separator();
@@ -2602,10 +2826,24 @@ impl RubyApp {
             });
         workspace::rule(ui, p);
         let jump = self.tabs[self.active_tab].scroll_to_line.take();
-        let queued_reader_jump = self.reader_scroll_to_line.take();
+        let reader_mode = !matches!(self.main_view, ViewMode::Source);
+        let queued_reader_jump = reader_mode
+            .then(|| self.reader_scroll_to_line.take())
+            .flatten();
+        let queued_reader_restore = reader_mode && self.reader_restore_position;
+        if reader_mode {
+            self.reader_restore_position = false;
+        }
         match self.main_view {
-            ViewMode::Source => self.source_editor(ui, p, jump),
-            ViewMode::Reading => self.reading_view(ui, p, jump.or(queued_reader_jump)),
+            ViewMode::Source => {
+                let _ = self.source_editor(ui, p, jump);
+            }
+            ViewMode::Reading => self.reading_view(
+                ui,
+                p,
+                jump.or(queued_reader_jump),
+                queued_reader_restore && jump.is_none(),
+            ),
             ViewMode::Split => {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
@@ -2614,7 +2852,15 @@ impl RubyApp {
                             unreachable!()
                         };
                         workspace::split_label(left, "SOURCE", p);
-                        self.source_editor(left, p, jump);
+                        let (source_caret, source_focused) = self.source_editor(left, p, jump);
+                        let source_sync_line = source_caret
+                            .filter(|caret| {
+                                source_focused != self.split_source_focused
+                                    || self.split_source_caret != Some(*caret)
+                            })
+                            .map(|caret| line_for_caret(&self.tabs[self.active_tab].buffer, caret));
+                        self.split_source_caret = source_caret;
+                        self.split_source_focused = source_focused;
                         let spine = right.max_rect();
                         right.painter().vline(
                             spine.left() - 0.5,
@@ -2622,14 +2868,17 @@ impl RubyApp {
                             Stroke::new(1.0, p.border),
                         );
                         workspace::split_label(right, "PREVIEW", p);
+                        let source_sync_available = source_sync_line.is_some();
+                        let reader_jump = if jump.is_some() {
+                            None
+                        } else {
+                            source_sync_line.or(queued_reader_jump)
+                        };
                         self.reading_view(
                             right,
                             p,
-                            if jump.is_some() {
-                                None
-                            } else {
-                                queued_reader_jump
-                            },
+                            reader_jump,
+                            queued_reader_restore && jump.is_none() && !source_sync_available,
                         );
                     });
                 });
@@ -2641,7 +2890,12 @@ impl RubyApp {
         }
     }
 
-    fn source_editor(&mut self, ui: &mut Ui, p: &Palette, jump: Option<usize>) {
+    fn source_editor(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        jump: Option<usize>,
+    ) -> (Option<usize>, bool) {
         let link_edit = self.link_picker_bar(ui, p);
         let restore_cursor = self
             .restore_caret_pending
@@ -2654,7 +2908,8 @@ impl RubyApp {
                 p,
                 &tab.path,
                 &mut tab.buffer,
-                self.settings.readable_width,
+                self.settings.editor_width.editor_max_width(),
+                self.settings.editor_alignment.centered(),
                 self.settings.line_numbers,
                 self.settings.editor_font_size,
                 jump,
@@ -2715,6 +2970,7 @@ impl RubyApp {
             }
         }
         self.persist_focused_caret(output.caret);
+        (output.caret, output.focused)
     }
 
     fn link_picker_bar(&mut self, ui: &mut Ui, p: &Palette) -> Option<(Range<usize>, String)> {
@@ -3034,14 +3290,22 @@ impl RubyApp {
         Ok(block_id)
     }
 
-    fn reading_view(&mut self, ui: &mut Ui, p: &Palette, jump: Option<usize>) {
+    fn reading_view(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        jump: Option<usize>,
+        restore_position: bool,
+    ) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             return;
         };
         let source = tab.buffer.clone();
         let source_path = tab.path.clone();
+        self.reader_initialized.insert(source_path.clone());
         let mut actions = Vec::new();
         let requested_offset = self.reader_scroll_offset.take();
+        let applying_requested_offset = requested_offset.is_some();
         let mut target_rect = None;
         let mut reader = ScrollArea::vertical()
             .id_salt(("reader", &source_path))
@@ -3051,19 +3315,27 @@ impl RubyApp {
             reader = reader.vertical_scroll_offset(offset);
         }
         let output = reader.show(ui, |ui| {
-            let max_width = if self.settings.readable_width {
-                690.0
+            let available_width = ui.available_width();
+            let outer_margin = 22.0;
+            let content_width = self
+                .settings
+                .reader_width
+                .reader_max_width()
+                .map_or((available_width - outer_margin * 2.0).max(1.0), |max| {
+                    max.min((available_width - outer_margin * 2.0).max(1.0))
+                });
+            let margin = if self.settings.reader_alignment.centered() {
+                ((available_width - content_width) * 0.5).max(outer_margin)
             } else {
-                f32::INFINITY
+                outer_margin
             };
-            let margin = ((ui.available_width() - max_width) / 2.0).max(22.0);
             ui.add_space(19.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(margin);
                 ui.vertical(|ui| {
-                    ui.set_max_width((ui.available_width() - margin).min(max_width).max(1.0));
-                    let (rendered_actions, rendered_target) = markdown::render(
+                    ui.set_max_width(content_width);
+                    let (rendered_actions, rendered_target, visible_line) = markdown::render(
                         ui,
                         &source,
                         p,
@@ -3074,14 +3346,21 @@ impl RubyApp {
                     );
                     actions = rendered_actions;
                     target_rect = rendered_target;
+                    if !restore_position && !applying_requested_offset {
+                        self.persist_reader_scroll_line(visible_line);
+                    }
                 });
             });
         });
         if let Some(target_rect) = target_rect {
             let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
-            let target_offset = (output.state.unclamped_offset().y + target_rect.center().y
-                - output.inner_rect.center().y)
-                .clamp(0.0, max_offset);
+            let target_offset = if restore_position {
+                output.state.unclamped_offset().y + target_rect.top() - output.inner_rect.top()
+            } else {
+                output.state.unclamped_offset().y + target_rect.center().y
+                    - output.inner_rect.center().y
+            }
+            .clamp(0.0, max_offset);
             self.reader_scroll_offset = Some(target_offset);
             ui.ctx().request_repaint();
         }
@@ -3346,7 +3625,7 @@ impl RubyApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_height(520.0);
-                        let (rendered_actions, _) = markdown::render(
+                        let (rendered_actions, _, _) = markdown::render(
                             ui,
                             &source,
                             p,
@@ -3850,9 +4129,32 @@ impl RubyApp {
                             "Show note context sidebar",
                         )
                         .changed();
-                    changed |= ui
-                        .checkbox(&mut self.settings.readable_width, "Use readable line width")
-                        .changed();
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Document layout", p);
+                    changed |= document_width_setting(
+                        ui,
+                        "Editor width",
+                        &mut self.settings.editor_width,
+                        "editor-width",
+                    );
+                    changed |= document_alignment_setting(
+                        ui,
+                        "Editor alignment",
+                        &mut self.settings.editor_alignment,
+                        "editor-alignment",
+                    );
+                    changed |= document_width_setting(
+                        ui,
+                        "Reader width",
+                        &mut self.settings.reader_width,
+                        "reader-width",
+                    );
+                    changed |= document_alignment_setting(
+                        ui,
+                        "Reader alignment",
+                        &mut self.settings.reader_alignment,
+                        "reader-alignment",
+                    );
                     ui.add_space(8.0);
                     widgets::section_label(ui, "Typography", p);
                     changed |= ui
@@ -4005,6 +4307,7 @@ impl RubyApp {
 
     fn draw(&mut self, root: &mut Ui) {
         theme::configure(root, self.settings.theme, self.settings.ui_scale);
+        let p = palette(self.settings.theme, self.settings.ui_scale);
         let ctx = root.ctx().clone();
         if self.save_error.is_none() {
             self.process_shortcuts(&ctx);
@@ -4024,8 +4327,30 @@ impl RubyApp {
         }
         if crate::CUSTOM_WINDOW_FRAME {
             resize_window_edges(&ctx);
+            paint_window_border(root, &p);
         }
         self.autosave(&ctx);
+
+        if let Some(error) = self.settings_error.clone() {
+            let response = egui::Modal::new(egui::Id::unique("settings-load-error"))
+                .frame(window_frame(&p, 16))
+                .show(&ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.heading(RichText::new("Settings could not be loaded").color(p.warning));
+                    ui.label(RichText::new(error).color(p.text));
+                    ui.label(
+                        RichText::new(
+                            "RubyAI is using temporary defaults. The original settings file was preserved; fix it and restart RubyAI.",
+                        )
+                        .color(p.muted),
+                    );
+                    ui.button("OK").clicked()
+                });
+            if response.inner || response.should_close() {
+                self.settings_error = None;
+                self.status = "Settings are read-only until the file is repaired".to_owned();
+            }
+        }
 
         if let Some(error) = self.vault_error.clone() {
             let error_palette = palette(self.settings.theme, self.settings.ui_scale);
@@ -4131,7 +4456,9 @@ impl eframe::App for RubyApp {
             self.save_recovery();
             eprintln!("{error}");
         }
-        self.save_settings();
+        if self.reader_state_dirty {
+            self.save_settings();
+        }
     }
 }
 
@@ -4154,6 +4481,44 @@ fn window_controls(ui: &mut Ui, p: &Palette) {
     {
         ui.send_viewport_cmd(Command::Minimized(true));
     }
+}
+
+fn document_width_setting(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut DocumentWidth,
+    id: &'static str,
+) -> bool {
+    ui.push_id(id, |ui| {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label);
+            for option in DocumentWidth::ALL {
+                changed |= ui.selectable_value(value, option, option.label()).changed();
+            }
+        });
+        changed
+    })
+    .inner
+}
+
+fn document_alignment_setting(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut DocumentAlignment,
+    id: &'static str,
+) -> bool {
+    ui.push_id(id, |ui| {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label);
+            for option in DocumentAlignment::ALL {
+                changed |= ui.selectable_value(value, option, option.label()).changed();
+            }
+        });
+        changed
+    })
+    .inner
 }
 
 fn resize_window_edges(ctx: &egui::Context) {
@@ -4193,6 +4558,15 @@ fn resize_window_edges(ctx: &egui::Context) {
     if pressed {
         ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
     }
+}
+
+fn paint_window_border(ui: &Ui, p: &Palette) {
+    ui.painter().rect_stroke(
+        ui.max_rect().shrink(0.5),
+        0.0,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn window_frame(p: &Palette, padding: i8) -> egui::Frame {
@@ -4259,11 +4633,50 @@ fn paint_ruby_print(painter: &egui::Painter, r: egui::Rect, p: &Palette) {
     paint.rect_stroke(r, 0.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
 }
 
-fn load_settings() -> Settings {
-    fs::read_to_string(platform::settings_path())
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+fn load_settings() -> LoadedSettings {
+    let path = platform::settings_path();
+    match fs::read_to_string(&path) {
+        Ok(json) => match decode_settings(&json) {
+            Ok(settings) => LoadedSettings {
+                settings,
+                error: None,
+            },
+            Err(error) => LoadedSettings {
+                settings: Settings::default(),
+                error: Some(format!(
+                    "Could not parse settings at {}: {error}",
+                    path.display()
+                )),
+            },
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => LoadedSettings {
+            settings: Settings::default(),
+            error: None,
+        },
+        Err(error) => LoadedSettings {
+            settings: Settings::default(),
+            error: Some(format!(
+                "Could not read settings at {}: {error}",
+                path.display()
+            )),
+        },
+    }
+}
+
+fn decode_settings(json: &str) -> Result<Settings, String> {
+    let raw = serde_json::from_str::<serde_json::Value>(json).map_err(|error| error.to_string())?;
+    let mut settings =
+        serde_json::from_value::<Settings>(raw.clone()).map_err(|error| error.to_string())?;
+    if raw.get("editor_width").is_none() && raw.get("reader_width").is_none() {
+        let width = if settings.readable_width {
+            DocumentWidth::Comfortable
+        } else {
+            DocumentWidth::Full
+        };
+        settings.editor_width = width;
+        settings.reader_width = width;
+    }
+    Ok(settings)
 }
 
 fn default_expanded_folders() -> BTreeSet<String> {
@@ -4289,6 +4702,7 @@ fn restore_vault_state(
     Vec<OpenTabState>,
     Option<String>,
     Option<usize>,
+    ViewMode,
 ) {
     let is_new = !settings.vault_states.contains_key(state_key);
     let state = settings
@@ -4305,6 +4719,13 @@ fn restore_vault_state(
     state
         .open_tabs
         .retain(|tab| vault.notes.contains_key(&tab.path) && seen_tabs.insert(tab.path.clone()));
+    state.reader_scroll_lines.retain(|path, line| {
+        let Some(note) = vault.note(path) else {
+            return false;
+        };
+        *line = (*line).max(1).min(note.content.lines().count().max(1));
+        true
+    });
     let saved_focused_note = state.focused_note.clone();
     state.focused_note = state
         .focused_note
@@ -4351,6 +4772,7 @@ fn restore_vault_state(
         state.open_tabs.clone(),
         state.focused_note.clone(),
         state.focused_caret,
+        state.view_mode,
     )
 }
 
@@ -4501,6 +4923,15 @@ fn line_byte_range(content: &str, line: usize) -> Option<(usize, usize)> {
     None
 }
 
+fn line_for_caret(content: &str, caret: usize) -> usize {
+    content
+        .chars()
+        .take(caret)
+        .filter(|character| *character == '\n')
+        .count()
+        + 1
+}
+
 fn replace_char_range(text: &mut String, range: Range<usize>, replacement: &str) {
     let start = text
         .char_indices()
@@ -4517,6 +4948,38 @@ fn replace_char_range(text: &mut String, range: Range<usize>, replacement: &str)
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn document_layout_migrates_legacy_readable_width() {
+        let full = decode_settings(r#"{"readable_width":false}"#).unwrap();
+        assert_eq!(full.editor_width, DocumentWidth::Full);
+        assert_eq!(full.reader_width, DocumentWidth::Full);
+
+        let comfortable = decode_settings(r#"{"readable_width":true}"#).unwrap();
+        assert_eq!(comfortable.editor_width, DocumentWidth::Comfortable);
+        assert_eq!(comfortable.reader_width, DocumentWidth::Comfortable);
+
+        let explicit = decode_settings(
+            r#"{"readable_width":false,"editor_width":"wide","reader_width":"narrow","editor_alignment":"left"}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit.editor_width, DocumentWidth::Wide);
+        assert_eq!(explicit.reader_width, DocumentWidth::Narrow);
+        assert_eq!(explicit.editor_alignment, DocumentAlignment::Left);
+        assert!(
+            serde_json::to_value(&explicit)
+                .unwrap()
+                .get("readable_width")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_settings_are_reported_instead_of_becoming_defaults() {
+        let error = decode_settings(r#"{"theme":"not-a-theme"}"#).unwrap_err();
+        assert!(!error.is_empty());
+        assert!(decode_settings("not json").is_err());
+    }
 
     #[test]
     fn target_picker_queries_respect_nested_paths() {
@@ -4587,7 +5050,9 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| app.source_editor(ui, &p, None),
+                |ui| {
+                    app.source_editor(ui, &p, None);
+                },
             );
             output.textures_delta.clear();
             output
@@ -4739,6 +5204,7 @@ mod tests {
                     ui,
                     &palette(app.settings.theme, app.settings.ui_scale),
                     jump,
+                    false,
                 )
             },
         );
@@ -4823,7 +5289,7 @@ mod tests {
                     )),
                     ..Default::default()
                 },
-                |ui| app.reading_view(ui, &p, jump),
+                |ui| app.reading_view(ui, &p, jump, false),
             );
             output.textures_delta.clear();
             app.reader_scroll_offset
@@ -4965,16 +5431,22 @@ mod tests {
                 ],
                 focused_note: Some("Missing.md".to_owned()),
                 focused_caret: Some(99),
+                reader_scroll_lines: BTreeMap::from([
+                    ("Keep/Note.md".to_owned(), 99),
+                    ("Missing.md".to_owned(), 12),
+                ]),
+                view_mode: ViewMode::Reading,
             },
         );
 
-        let (expanded, open_tabs, focused, caret) =
+        let (expanded, open_tabs, focused, caret, view_mode) =
             restore_vault_state(&mut settings, &vault, &key);
         assert_eq!(expanded.into_iter().collect::<Vec<_>>(), vec!["Keep"]);
         assert_eq!(focused.as_deref(), Some("Welcome.md"));
         assert_eq!(open_tabs.len(), 2);
         assert!(open_tabs.iter().any(|tab| tab.path == "Welcome.md"));
         assert_eq!(caret, None);
+        assert_eq!(view_mode, ViewMode::Reading);
         assert_eq!(
             settings.vault_states[&key].focused_note.as_deref(),
             Some("Welcome.md")
@@ -4983,6 +5455,17 @@ mod tests {
             !settings.vault_states[&key]
                 .expanded_folders
                 .contains("Missing")
+        );
+        assert_eq!(
+            settings.vault_states[&key]
+                .reader_scroll_lines
+                .get("Keep/Note.md"),
+            Some(&1)
+        );
+        assert!(
+            !settings.vault_states[&key]
+                .reader_scroll_lines
+                .contains_key("Missing.md")
         );
     }
 

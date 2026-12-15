@@ -22,7 +22,7 @@
 | Note files and folders | Filesystem under the selected vault | Persistent |
 | `Vault` note map, folder list, and metadata | `vault.rs` | Rebuilt from disk, with per-note updates on save |
 | Open tabs, selected note, editor buffers, history, views, graph position | `RubyApp` and `GraphState` | In memory |
-| Theme, sidebar visibility, autosave, line numbers, readable width, last vault, bookmarks | `Settings` | JSON config |
+| Theme, sidebar visibility, autosave, line numbers, document widths and alignment, last vault, bookmarks | `Settings` | JSON config |
 | Trash and recovery snapshots | Vault's `.ruby/` directory | Persistent side files |
 | Loaded image textures | egui context, keyed by path and mtime | In memory |
 
