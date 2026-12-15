@@ -160,26 +160,9 @@ ruby-vault agent --vault "$VAULT" context "Projects/Release.md"</code></pre>
           <div class="lab-shell lab-detail">
             <div class="lab-section-intro">
               <h2 id="install-title">Install RubyAI</h2>
-              <h3 class="lab-install-heading">Published release</h3>
-              <p>Download a ready-to-run Linux or Windows archive from the <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/releases">GitHub Releases page</a>. No Rust toolchain is needed.</p>
-              <ul class="lab-launch">
-                <li><strong>Linux x64:</strong> <code>rubyai-synchrony-linux-x86_64.tar.gz</code></li>
-                <li><strong>Windows x64:</strong> <code>rubyai-synchrony-windows-x86_64.zip</code></li>
-              </ul>
-              <pre class="lab-code"><code>tar -xzf rubyai-synchrony-linux-x86_64.tar.gz
-cd rubyai-synchrony-linux-x86_64
-./ruby-vault --version
-./ruby-vault agent schema
-./ruby-vault setup --vault "/path/to/vault" --check</code></pre>
-              <p>Windows PowerShell:</p>
-              <pre class="lab-code"><code>Expand-Archive .\rubyai-synchrony-windows-x86_64.zip .\rubyai-synchrony-windows-x86_64
-Set-Location .\rubyai-synchrony-windows-x86_64
-.\ruby-vault.exe --version
-.\ruby-vault.exe agent schema
-.\ruby-vault.exe setup --vault "C:\path\to\vault" --check</code></pre>
-              <p>The <code>--check</code> command previews configuration without writing settings or reading note bodies. macOS users can build locally with the native Rust toolchain.</p>
+              <p>Build from source on Linux, macOS, or Windows, then choose an existing folder for your Markdown vault.</p>
               <h3 class="lab-install-heading">Manual build</h3>
-              <p>Build from source on Linux, macOS, or Windows. Install Git, stable Rust, and your platform's build tools.</p>
+              <p>Install Git, stable Rust, and your platform's build tools.</p>
               <pre class="lab-code"><code>git clone https://github.com/TheAbsoluteInterface/rubyai-synchrony.git
 cd rubyai-synchrony
 cargo build --release --locked</code></pre>
@@ -203,6 +186,31 @@ Ask which local folder should be my Markdown vault and get permission before cre
                 <a class="text-link" href="install-prompt.txt">Plain text</a>
                 <span id="install-prompt-status" role="status"></span>
               </div>
+            </div>
+            <div class="lab-release" aria-labelledby="published-release-title">
+              <h3 class="lab-install-heading" id="published-release-title">Published releases</h3>
+              <p>Download a ready-to-run archive from the <a class="text-link" href="https://github.com/TheAbsoluteInterface/rubyai-synchrony/releases">GitHub Releases page</a>. No Rust toolchain is needed.</p>
+              <div class="lab-release-grid">
+                <div class="lab-release-card">
+                  <h4>Linux x64</h4>
+                  <p><code>rubyai-synchrony-linux-x86_64.tar.gz</code></p>
+                  <pre class="lab-code"><code>tar -xzf rubyai-synchrony-linux-x86_64.tar.gz
+cd rubyai-synchrony-linux-x86_64
+./ruby-vault --version
+./ruby-vault agent schema
+./ruby-vault setup --vault "/path/to/vault" --check</code></pre>
+                </div>
+                <div class="lab-release-card">
+                  <h4>Windows x64</h4>
+                  <p><code>rubyai-synchrony-windows-x86_64.zip</code></p>
+                  <pre class="lab-code"><code>Expand-Archive .\rubyai-synchrony-windows-x86_64.zip .\rubyai-synchrony-windows-x86_64
+Set-Location .\rubyai-synchrony-windows-x86_64
+.\ruby-vault.exe --version
+.\ruby-vault.exe agent schema
+.\ruby-vault.exe setup --vault "C:\path\to\vault" --check</code></pre>
+                </div>
+              </div>
+              <p>The <code>--check</code> command previews configuration without writing settings or reading note bodies. macOS users can build locally with the native Rust toolchain.</p>
             </div>
           </div>
         </section>
