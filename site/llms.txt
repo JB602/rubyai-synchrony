@@ -18,6 +18,7 @@ RubyAI Synchrony is an MIT-licensed Rust desktop application. A vault is a local
 - No AI provider is required.
 - No telemetry.
 - Free to modify.
+- Published releases currently provide ready-to-run Linux x64 (`rubyai-synchrony-linux-x86_64.tar.gz`) and Windows x64 (`rubyai-synchrony-windows-x86_64.zip`) archives. macOS users build locally with the native Rust toolchain.
 - One Linux idle test with 25,000 notes and 100,000 links: 201 vs 626 MiB private RAM, 0.00% sampled vs 0.75% CPU on one core, and 20 vs 43 MiB GPU memory against Obsidian 1.15.1. Conditions: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/BENCHMARK.md
 
 ## Links
@@ -25,6 +26,7 @@ RubyAI Synchrony is an MIT-licensed Rust desktop application. A vault is a local
 - Showcase: https://theabsoluteinterface.github.io/rubyai-synchrony/
 - Markdown mirror: https://theabsoluteinterface.github.io/rubyai-synchrony/README.md
 - Repository: https://github.com/TheAbsoluteInterface/rubyai-synchrony
+- Published releases: https://github.com/TheAbsoluteInterface/rubyai-synchrony/releases
 - Agent guide: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/AGENTS_API.md
 - Installation: https://github.com/TheAbsoluteInterface/rubyai-synchrony/blob/main/docs/INSTALL.md
 - Setup prompt: https://theabsoluteinterface.github.io/rubyai-synchrony/install-prompt.txt
